@@ -1,9 +1,13 @@
-// 书库之外的工作台：知识列表、笔记编辑、图谱、AI 面板。
-import { aiConfigured, askText, clearAiKey, explainText, getAiConfig, saveAiConfig, testAi } from './ai.js';
+import { openAccountsSheet } from './ai-accounts-ui.js';
+import { aiConfigured, askText, explainText } from './ai.js';
+import { getActiveBot, renderBotSvg, triggerBotMood } from './bots.js';
+import { importMemoryText } from './memory.js';
 import {
   createNote, deleteNote, extractKeyPoints, linkNotes, listLinks, listNotes,
   makeTitle, parseTags, saveNote, suggestTags, unlinkPair
 } from './knowledge.js';
+import { Cosmos, layoutCosmos, magLabel } from './cosmos.js';
+import { fuzzyScore } from './command.js';
 
 const $ = s => document.querySelector(s);
 const state = { notes: [], links: [], filter: { q: '', kind: 'all', tag: '' }, editing: null, focusId: null, ai: null };
@@ -27,15 +31,92 @@ function kindLabel(note) {
   return KIND[note.kind] || '笔记';
 }
 
-export function showPane(name) {
+const DEPTH = { shelf: 0, knowledge: 1, graph: 2 };
+let whisperTimer = null;
+let leaveTimer = null;
+export function showSpaceWhisper(name) {
+  const el = $('#space-whisper');
+  if (!el) return;
+  el.querySelectorAll('[data-w]').forEach(s => s.classList.toggle('on', s.dataset.w === name));
+  el.classList.add('show');
+  clearTimeout(whisperTimer);
+  whisperTimer = setTimeout(() => el.classList.remove('show'), 1150);
+}
+
+export function showPane(name, opts = {}) {
   if (!['shelf', 'knowledge', 'graph'].includes(name)) name = 'shelf';
-  document.querySelectorAll('.pane').forEach(pane => pane.classList.toggle('on', pane.id === 'pane-' + name));
+  const prevEl = document.querySelector('.pane.on');
+  const prev = prevEl?.id?.replace(/^pane-/, '');
+  const nextEl = $('#pane-' + name);
+  const changed = prev && prev !== name;
+  const deeper = changed && DEPTH[name] > DEPTH[prev];
+  const closer = changed && DEPTH[name] < DEPTH[prev];
+  const animate = changed && !opts?.instant && !document.documentElement.classList.contains('mode-eink')
+    && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  clearTimeout(leaveTimer);
+  document.querySelectorAll('.pane').forEach(p => {
+    p.classList.remove('z-enter-far', 'z-enter-near', 'z-leave-recede', 'z-leave-dive', 'z-peek-under');
+    p.style.transform = '';
+    p.style.opacity = '';
+    p.style.filter = '';
+    p.style.transition = '';
+    p.classList.toggle('on', p === nextEl);
+  });
+
+  if (animate && prevEl && nextEl) {
+    prevEl.classList.add(deeper ? 'z-leave-recede' : 'z-leave-dive');
+    nextEl.classList.add(deeper ? 'z-enter-far' : 'z-enter-near');
+    leaveTimer = setTimeout(() => {
+      prevEl.classList.remove('z-leave-recede', 'z-leave-dive');
+      nextEl.classList.remove('z-enter-far', 'z-enter-near');
+    }, 260);
+  }
+
   document.querySelectorAll('[data-pane]').forEach(btn => {
     const on = btn.dataset.pane === name;
     btn.classList.toggle('on', on);
     if (btn.getAttribute('role') === 'tab') btn.setAttribute('aria-selected', on ? 'true' : 'false');
   });
-  if (name === 'graph') requestAnimationFrame(() => renderGraph(false));
+  document.querySelector('#library')?.classList.toggle('cosmos-on', name === 'graph');
+  if (opts?.whisper) showSpaceWhisper(name);
+  if (name === 'graph') setTimeout(() => requestAnimationFrame(() => renderGraph(false)), animate ? 70 : 0);
+  else cosmos?.setActive(false);
+}
+
+export function diveFromCosmos(starId) {
+  showPane('knowledge', { whisper: true });
+  if (starId) {
+    requestAnimationFrame(() => openEditor(starId));
+  }
+}
+
+export function setKnowledgeFind(open) {
+  const bar = $('#k-find-bar');
+  if (!bar) return;
+  bar.hidden = !open;
+  if (open) {
+    $('#pane-knowledge')?.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    $('#note-search')?.focus({ preventScroll: true });
+  }
+  syncKnowledgeFilterChip();
+}
+
+function syncKnowledgeFilterChip() {
+  const chip = $('#k-filter-chip');
+  const bar = $('#k-find-bar');
+  if (!chip) return;
+  const parts = [];
+  if (state.filter.q.trim()) parts.push(`「${state.filter.q.trim()}」`);
+  if (state.filter.kind !== 'all') {
+    const map = { highlight: '划线', excerpt: '摘录', annotation: '批注', note: '笔记', concept: '概念' };
+    parts.push(map[state.filter.kind] || state.filter.kind);
+  }
+  if (state.filter.tag) parts.push('#' + state.filter.tag);
+  const show = bar?.hidden && parts.length > 0;
+  chip.classList.toggle('hidden', !show);
+  chip.textContent = show ? `${parts.join(' · ')} · 清除` : '';
+  $('#note-search-clear')?.classList.toggle('hidden', !state.filter.q.trim());
 }
 
 export async function refreshWorkspace() {
@@ -88,27 +169,210 @@ function renderNotes() {
     return;
   }
   for (const note of notes) list.appendChild(noteCard(note));
+  syncKnowledgeFilterChip();
 }
 
 function emptyKnowledge() {
   const wrap = h('div', 'empty knowledge-empty');
-  wrap.append(
-    h('p', '', '知识库还是空的'),
-    h('p', 'hint', '在书里长按一段文字，划线、批注或摘录。它们会留在这里，也可以直接写一条和书无关的笔记。')
-  );
-  const flow = h('ol', 'flow');
-  for (const [name, sub] of [['阅读', 'EPUB · PDF · TXT'], ['标注', '划线 · 批注 · 摘录'], ['积累', '笔记与标签'], ['关联', '把笔记连起来'], ['理解', '解释 · 问答'], ['应用', '导出大纲']]) {
-    const li = h('li');
-    li.append(h('b', '', name), h('span', '', sub));
-    flow.appendChild(li);
-  }
-  wrap.appendChild(flow);
+  const glow = h('div', 'empty-glow');
+  glow.setAttribute('aria-hidden', 'true');
+  wrap.append(glow, h('p', '', '还没有笔记'), h('p', 'hint', '阅读时语音记下想法，或上滑底线直接说出「记一条笔记」。'));
   return wrap;
 }
 
+function findNoteDropTarget(x, y, dragId) {
+  const els = document.elementsFromPoint ? document.elementsFromPoint(x, y) : [];
+  for (const node of els) {
+    if (node.closest?.('.drag-ghost')) continue;
+    const target = node.closest?.('.note-card[data-note-id]');
+    if (target && target.dataset.noteId !== dragId) return target;
+  }
+  return null;
+}
+
+function showNoteTrashZone(show, hot = false) {
+  const z = $('#drag-trash-zone');
+  const lbl = $('#drag-trash-label');
+  if (!z) return;
+  z.classList.toggle('hidden', !show);
+  z.classList.toggle('hot', !!(show && hot));
+  if (lbl) lbl.textContent = hot ? '松手移除' : '拖到这里移除';
+}
+function inNoteTrashZone(x, y) {
+  const z = $('#drag-trash-zone');
+  if (!z || z.classList.contains('hidden')) return false;
+  const r = z.getBoundingClientRect();
+  return x >= r.left - 24 && x <= r.right + 24 && y >= 0 && y <= r.bottom + 26;
+}
+
+function bindNoteCardGestures(card, note, swipeBg) {
+  let hold = null, sx = 0, sy = 0, pid = null, held = false, swiping = false, dragging = false, dx = 0, overTrash = false;
+  let ghost = null, ghostOffX = 0, ghostOffY = 0, hoverTarget = null;
+  const preventTouchScroll = ev => { if (dragging || swiping) ev.preventDefault(); };
+  const clearHold = () => { clearTimeout(hold); hold = null; };
+  const clearHover = () => {
+    if (hoverTarget) {
+      hoverTarget.classList.remove('drop-target');
+      hoverTarget.removeAttribute('data-drop-hint');
+    }
+    hoverTarget = null;
+  };
+  const resetSwipe = () => {
+    swiping = false;
+    dx = 0;
+    card.classList.remove('swiping');
+    card.style.transform = '';
+    if (swipeBg) swipeBg.className = 'swipe-bg';
+    window.removeEventListener('touchmove', preventTouchScroll, { passive: false });
+  };
+  const endDrag = () => {
+    dragging = false;
+    overTrash = false;
+    showNoteTrashZone(false, false);
+    card.classList.remove('dragging');
+    ghost?.remove();
+    ghost = null;
+    clearHover();
+    window.removeEventListener('touchmove', preventTouchScroll, { passive: false });
+  };
+  card.addEventListener('pointerdown', e => {
+    if (e.button != null && e.button !== 0) return;
+    sx = e.clientX; sy = e.clientY; pid = e.pointerId;
+    held = false; swiping = false; dragging = false; dx = 0; overTrash = false;
+    clearHold();
+    hold = setTimeout(() => {
+      hold = null;
+      if (swiping || dragging || pid !== e.pointerId) return;
+      dragging = true;
+      held = true;
+      const rect = card.getBoundingClientRect();
+      ghostOffX = sx - rect.left;
+      ghostOffY = sy - rect.top;
+      ghost = card.cloneNode(true);
+      ghost.className = 'note-card drag-ghost';
+      ghost.style.width = rect.width + 'px';
+      ghost.style.transform = `translate3d(${rect.left}px, ${rect.top}px, 0) scale(1.03)`;
+      document.body.appendChild(ghost);
+      card.classList.add('dragging');
+      showNoteTrashZone(true, false);
+      try { navigator.vibrate?.(16); } catch {}
+      try { card.setPointerCapture(e.pointerId); } catch {}
+      window.addEventListener('touchmove', preventTouchScroll, { passive: false });
+    }, 320);
+  });
+  card.addEventListener('pointermove', e => {
+    if (pid !== e.pointerId) return;
+    const mx = e.clientX - sx, my = e.clientY - sy;
+    if (!swiping && !dragging) {
+      if (Math.abs(mx) > 10 && Math.abs(mx) > Math.abs(my) * 1.25) {
+        clearHold();
+        swiping = true;
+        card.classList.add('swiping');
+        try { card.setPointerCapture(e.pointerId); } catch {}
+        window.addEventListener('touchmove', preventTouchScroll, { passive: false });
+      } else if (Math.abs(mx) > 10 || Math.abs(my) > 10) {
+        clearHold();
+      }
+    }
+    if (swiping) {
+      dx = Math.max(-108, Math.min(108, mx));
+      card.style.transform = `translate3d(${dx}px, 0, 0)`;
+      if (swipeBg) {
+        swipeBg.classList.toggle('show', Math.abs(dx) > 14);
+        swipeBg.classList.toggle('dir-right', dx > 14);
+        swipeBg.classList.toggle('dir-left', dx < -14);
+      }
+    } else if (dragging && ghost) {
+      ghost.style.transform = `translate3d(${e.clientX - ghostOffX}px, ${e.clientY - ghostOffY}px, 0) scale(1.03)`;
+      const trash = inNoteTrashZone(e.clientX, e.clientY);
+      if (trash !== overTrash) {
+        overTrash = trash;
+        showNoteTrashZone(true, overTrash);
+      }
+      if (overTrash) {
+        clearHover();
+      } else {
+        const hit = findNoteDropTarget(e.clientX, e.clientY, note.id);
+        if (hit !== hoverTarget) {
+          clearHover();
+          hoverTarget = hit;
+          if (hoverTarget) {
+            hoverTarget.classList.add('drop-target');
+            hoverTarget.setAttribute('data-drop-hint', '松手连接');
+          }
+        }
+      }
+    }
+  });
+  const finish = async e => {
+    if (pid !== e.pointerId) return;
+    pid = null;
+    clearHold();
+    if (swiping) {
+      const dir = e.type === 'pointerup' ? (dx >= 56 ? 'right' : dx <= -56 ? 'left' : null) : null;
+      resetSwipe();
+      held = true;
+      if (dir === 'right') {
+        state.focusId = note.id;
+        showPane('graph', { whisper: true });
+        requestAnimationFrame(() => {
+          renderGraph(false);
+          cosmos?.focus(note.id, true);
+          renderGraphCard();
+        });
+      } else if (dir === 'left') {
+        const ok = api.confirm ? await api.confirm(`移除「${note.title || '未命名'}」？`, '相关划线与连接也会一起移除。') : true;
+        if (ok) {
+          const bookId = note.bookId;
+          await deleteNote(note.id);
+          if (bookId) api.onHighlightsChanged(bookId);
+          await refreshWorkspace();
+          api.toast('已移除');
+        }
+      }
+    } else if (dragging) {
+      const droppedTrash = e.type === 'pointerup' && (overTrash || inNoteTrashZone(e.clientX, e.clientY));
+      const drop = (e.type === 'pointerup' && !droppedTrash) ? (hoverTarget || findNoteDropTarget(e.clientX, e.clientY, note.id)) : null;
+      endDrag();
+      held = true;
+      if (droppedTrash) {
+        const ok = api.confirm ? await api.confirm(`移除「${note.title || '未命名'}」？`, '相关划线与连接也会一起移除。') : true;
+        if (ok) {
+          const bookId = note.bookId;
+          await deleteNote(note.id);
+          if (bookId) api.onHighlightsChanged(bookId);
+          await refreshWorkspace();
+          api.toast('已移除');
+        }
+      } else if (drop?.dataset?.noteId && drop.dataset.noteId !== note.id) {
+        const targetId = drop.dataset.noteId;
+        const targetNote = state.notes.find(n => n.id === targetId);
+        await linkNotes(note.id, targetId);
+        await refreshWorkspace();
+        api.toast(`已与「${targetNote?.title || '目标笔记'}」建立星海连接`, 3400, async () => {
+          await unlinkPair(note.id, targetId);
+          await refreshWorkspace();
+        });
+      }
+    }
+  };
+  card.addEventListener('pointerup', finish);
+  card.addEventListener('pointercancel', finish);
+  card.addEventListener('contextmenu', e => e.preventDefault());
+  card.onclick = () => {
+    if (held) { held = false; return; }
+    openEditor(note.id);
+  };
+}
+
 function noteCard(note) {
+  const wrap = h('div', 'note-wrap');
+  const swipeBg = h('div', 'swipe-bg');
+  swipeBg.setAttribute('aria-hidden', 'true');
+  swipeBg.append(h('span', 'swipe-act left-side', '星海'), h('span', 'swipe-act right-side', '删除'));
   const card = h('button', 'note-card kind-' + kindOf(note));
   card.type = 'button';
+  card.dataset.noteId = note.id;
   const top = h('div', 'note-top');
   top.append(h('span', 'kind', kindLabel(note)));
   if (note.bookTitle) top.append(h('span', 'src', note.bookTitle));
@@ -120,8 +384,9 @@ function noteCard(note) {
     for (const tag of note.tags) row.append(h('span', '', '#' + tag));
     card.append(row);
   }
-  card.onclick = () => openEditor(note.id);
-  return card;
+  bindNoteCardGestures(card, note, swipeBg);
+  wrap.append(swipeBg, card);
+  return wrap;
 }
 
 function relatedOf(id) {
@@ -147,9 +412,60 @@ async function reopenKeeping(id) {
   await refreshWorkspace();
   await openEditor(id, keep);
 }
+let autoSaveTimer = null;
+let draftDirty = false;
+let draftStatusEl = null;
+let editorRec = null;
+
+function stopEditorDictation() {
+  if (editorRec) { try { editorRec.stop(); } catch {} editorRec = null; }
+  const nv = window.Capacitor?.Plugins?.ZoneVoice;
+  if (nv) { try { nv.stopListening(); } catch {} }
+  $('#editor-mic')?.classList.remove('listening');
+}
+
+async function flushDraft() {
+  clearTimeout(autoSaveTimer);
+  autoSaveTimer = null;
+  const draft = state.editing;
+  if (!draft || !draftDirty) return;
+  const rawTitle = (draft.title || '').trim();
+  const rawBody = (draft.body || '').trim();
+  const rawQuote = (draft.quote || '').trim();
+  if (!draft.id && !rawTitle && !rawBody && !rawQuote) { draftDirty = false; return; }
+  draftDirty = false;
+  const title = rawTitle || makeTitle(rawQuote || rawBody || '未命名');
+  const payload = { ...draft, title, tags: draft.tags || [] };
+  try {
+    if (draft.id) {
+      await saveNote(payload);
+    } else {
+      const created = await createNote(payload);
+      if (created?.id) draft.id = created.id;
+    }
+    state.notes = await listNotes();
+    state.links = await listLinks();
+    renderNotes();
+    if ($('#pane-graph')?.classList.contains('on')) renderGraph(false);
+    if (draftStatusEl) draftStatusEl.textContent = '已自动保存';
+  } catch (err) {
+    console.warn(err);
+  }
+}
+
+function scheduleAutoSave() {
+  draftDirty = true;
+  if (draftStatusEl) draftStatusEl.textContent = '正在保存…';
+  clearTimeout(autoSaveTimer);
+  autoSaveTimer = setTimeout(() => flushDraft(), 450);
+}
+
 export async function openEditor(id, keep) {
   const host = $('#note-editor');
   if (!host) return;
+  stopEditorDictation();
+  clearTimeout(autoSaveTimer);
+  draftDirty = false;
   const note = id ? state.notes.find(n => n.id === id) : null;
   state.editing = note ? { ...note, tags: [...(note.tags || [])] } : {
     id: null, title: '', body: '', quote: '', tags: [], kind: 'note', concept: false, bookId: null, bookTitle: '', passageId: null
@@ -165,42 +481,26 @@ export async function openEditor(id, keep) {
   host.replaceChildren();
   const draft = state.editing;
 
-  const bar = h('div', 'editor-bar');
-  const back = h('button', 'texty', '返回');
-  back.type = 'button';
-  back.onclick = () => closeEditor();
-  const save = h('button', 'btn primary', '保存');
-  save.type = 'button';
-  save.onclick = () => commitEditor();
-  bar.append(back, h('span', 'editor-kicker', draft.id ? '编辑笔记' : '新笔记'), save);
-
   const title = h('input', 'editor-title');
   title.value = draft.title || '';
   title.placeholder = '标题';
-  title.oninput = () => { draft.title = title.value; };
-
-  const quote = h('textarea', 'editor-quote');
-  quote.rows = 3;
-  quote.placeholder = '摘录，可以留空';
-  quote.value = draft.quote || '';
-  quote.readOnly = !!draft.passageId;
-  quote.oninput = () => { draft.quote = quote.value; };
+  title.oninput = () => { draft.title = title.value; scheduleAutoSave(); };
 
   const body = h('textarea', 'editor-body');
-  body.rows = 8;
-  body.placeholder = '想法、批注，或用 [[另一条笔记的标题]] 建立关联';
+  body.rows = 12;
+  body.placeholder = '写下想法，或用键盘语音直接输入，[[标题]] 自动关联…';
   body.value = draft.body || '';
-  body.oninput = () => { draft.body = body.value; };
+  body.oninput = () => { draft.body = body.value; scheduleAutoSave(); };
 
   const tagRow = h('div', 'tag-editor');
   const tagInput = h('input');
-  tagInput.placeholder = '添加标签';
+  tagInput.placeholder = '# 添加标签';
   const paintTags = () => {
     tagRow.replaceChildren();
     for (const tag of draft.tags) {
-      const chip = h('button', 'chip on', tag + ' ×');
+      const chip = h('button', 'chip on', '#' + tag + ' ×');
       chip.type = 'button';
-      chip.onclick = () => { draft.tags = draft.tags.filter(t => t !== tag); paintTags(); };
+      chip.onclick = () => { draft.tags = draft.tags.filter(t => t !== tag); paintTags(); scheduleAutoSave(); };
       tagRow.appendChild(chip);
     }
     tagRow.appendChild(tagInput);
@@ -213,344 +513,306 @@ export async function openEditor(id, keep) {
     }
     tagInput.value = '';
     paintTags();
+    scheduleAutoSave();
   };
   paintTags();
 
-  const concept = h('label', 'checkline');
-  const box = document.createElement('input');
-  box.type = 'checkbox';
-  box.checked = !!draft.concept;
-  box.onchange = () => { draft.concept = box.checked; };
-  concept.append(box, document.createTextNode('当作一个概念，在图谱里突出显示'));
-
-  host.append(bar, title, quote, body, tagRow, concept, h('p', 'editor-hint', '正文中的 [[笔记标题]] 会在保存时连到同名笔记。标签来自你的标注，也可以自己加。'));
+  host.append(title);
+  if (draft.quote) {
+    const quote = h('blockquote', 'editor-quote-card', draft.quote);
+    host.appendChild(quote);
+  }
+  host.append(body, tagRow);
 
   if (draft.bookId && draft.passageId) {
-    const jump = h('button', 'texty', '回到《' + (draft.bookTitle || '原书') + '》');
+    const jump = h('button', 'texty editor-src', '来自《' + (draft.bookTitle || '原书') + '》 · 回到原文');
     jump.type = 'button';
     jump.onclick = () => api.openPassage(draft.bookId, draft.passageId);
     host.appendChild(jump);
   }
 
-  const tools = h('div', 'editor-tools');
-  const aiBtn = h('button', 'btn ghost', 'AI 解释');
-  aiBtn.type = 'button';
-  aiBtn.onclick = () => openAssistant({
-    title: draft.title, quote: draft.quote || draft.body, context: draft.body || '',
-    bookId: draft.bookId, bookTitle: draft.bookTitle, linkTo: draft.id || null
-  });
-  const pointBtn = h('button', 'btn ghost', '本地要点');
-  pointBtn.type = 'button';
-  pointBtn.onclick = () => {
-    const points = extractKeyPoints(draft.quote || draft.body || draft.title);
-    if (!points.length) return api.toast('没有足够的文字');
-    const block = points.map(p => '· ' + p).join('\n');
-    draft.body = draft.body ? draft.body + '\n\n' + block : block;
-    body.value = draft.body;
-    api.toast('已把要点写进笔记');
-  };
-  tools.append(aiBtn, pointBtn);
-  host.appendChild(tools);
-
-  const relHead = h('h3', 'rel-head', '关联');
-  host.appendChild(relHead);
   const rel = relatedOf(draft.id);
-  if (!draft.id) host.appendChild(h('p', 'editor-hint', '先保存这条笔记，再把它和其他笔记连起来。'));
-  else if (!rel.length) host.appendChild(h('p', 'editor-hint', '还没有关联。在下面选择另一条笔记，或在正文写 [[标题]]。'));
-  for (const item of rel) {
-    const row = h('div', 'rel-row');
-    const open = h('button', 'texty', item.note.title || '未命名');
-    open.type = 'button';
-    open.onclick = () => openEditor(item.note.id);
-    const cut = h('button', 'texty danger', '断开');
-    cut.type = 'button';
-    cut.onclick = async () => { await unlinkPair(draft.id, item.note.id); await reopenKeeping(draft.id); };
-    row.append(open, cut);
-    host.appendChild(row);
-  }
-  if (draft.id) {
-    const picker = h('div', 'link-picker');
-    const sel = document.createElement('select');
-    sel.appendChild(new Option('选择要关联的笔记', ''));
-    for (const other of state.notes) {
-      if (other.id === draft.id || rel.some(item => item.note.id === other.id)) continue;
-      sel.appendChild(new Option(other.title || '未命名', other.id));
+  if (draft.id && rel.length) {
+    const relSec = h('section', 'rel-section');
+    const relList = h('div', 'rel-list');
+    for (const item of rel) {
+      const card = h('div', 'rel-item kind-' + kindOf(item.note));
+      const open = h('button', 'rel-open');
+      open.type = 'button';
+      const top = h('span', 'rel-open-title', item.note.title || '未命名');
+      const sub = h('span', 'rel-open-sub', [kindLabel(item.note), item.note.bookTitle ? '《' + item.note.bookTitle + '》' : ''].filter(Boolean).join(' · '));
+      open.append(top, sub);
+      open.onclick = () => openEditor(item.note.id);
+      const cut = h('button', 'rel-cut', '×');
+      cut.type = 'button';
+      cut.title = '断开关联';
+      cut.setAttribute('aria-label', '断开关联');
+      cut.onclick = async () => { await unlinkPair(draft.id, item.note.id); await reopenKeeping(draft.id); };
+      card.append(open, cut);
+      relList.appendChild(card);
     }
-    const add = h('button', 'btn ghost', '建立关联');
-    add.type = 'button';
-    add.onclick = async () => {
-      if (!sel.value) return api.toast('先选择一条笔记');
-      await linkNotes(draft.id, sel.value);
-      await reopenKeeping(draft.id);
-      api.toast('已建立关联');
-    };
-    picker.append(sel, add);
-    host.appendChild(picker);
+    relSec.appendChild(relList);
+    host.appendChild(relSec);
   }
 
-  if (draft.id) {
-    const danger = h('button', 'texty danger', '删除这条笔记');
-    danger.type = 'button';
-    danger.onclick = async () => {
-      if (!confirm('删除这条笔记？书里对应的划线或摘录也会去掉。')) return;
-      const bookId = draft.bookId;
-      await deleteNote(draft.id);
-      if (bookId) api.onHighlightsChanged(bookId);
-      closeEditor();
-      await refreshWorkspace();
-      api.toast('已删除');
-    };
-    host.appendChild(danger);
-  }
   title.focus();
 }
 
-function closeEditor() {
+export async function closeEditor() {
+  stopEditorDictation();
+  await flushDraft();
   state.editing = null;
+  draftStatusEl = null;
   $('#note-editor')?.classList.add('hidden');
 }
 
-async function commitEditor() {
-  const draft = state.editing;
-  if (!draft) return;
-  const title = (draft.title || '').trim() || makeTitle(draft.quote || draft.body || '未命名');
-  const payload = { ...draft, title, tags: draft.tags || [] };
-  if (draft.id) await saveNote(payload);
-  else await createNote(payload);
-  closeEditor();
-  await refreshWorkspace();
-  api.toast('已保存到知识库');
-}
-
-function hash(text) {
-  let hsh = 2166136261;
-  for (const ch of String(text)) hsh = Math.imul(hsh ^ ch.codePointAt(0), 16777619);
-  return hsh >>> 0;
-}
-function mulberry32(seed) {
-  let a = seed >>> 0;
-  return () => {
-    a |= 0; a = a + 0x6D2B79F5 | 0;
-    let t = Math.imul(a ^ a >>> 15, 1 | a);
-    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
-    return ((t ^ t >>> 14) >>> 0) / 4294967296;
-  };
-}
-
-function graphModel() {
-  const notes = state.notes.slice().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, 120);
-  const ids = new Set(notes.map(n => n.id));
-  const edges = [];
-  const seen = new Set();
-  const add = (a, b, kind) => {
-    if (!a || !b || a === b || !ids.has(a) || !ids.has(b)) return;
-    const key = [a, b].sort().join('~') + kind;
-    if (seen.has(key)) return;
-    seen.add(key);
-    edges.push({ a, b, kind });
-  };
-  for (const link of state.links) add(link.fromId, link.toId, 'link');
-  const byTag = new Map();
-  for (const note of notes) for (const tag of note.tags || []) {
-    if (!byTag.has(tag)) byTag.set(tag, []);
-    byTag.get(tag).push(note);
-  }
-  for (const members of byTag.values()) {
-    if (members.length < 2) continue;
-    const group = members.slice(0, 8);
-    if (group.length > 6) {
-      for (const note of group.slice(1)) add(group[0].id, note.id, 'tag');
-    } else {
-      for (let i = 0; i < group.length; i++) for (let j = i + 1; j < group.length; j++) add(group[i].id, group[j].id, 'tag');
-    }
-  }
-  const rnd = mulberry32(hash(notes.map(n => n.id).join('|')));
-  const rad = Math.min(300, 120 + notes.length * 28);
-  const nodes = notes.map((note, i) => {
-    const ang = notes.length ? (i / notes.length) * Math.PI * 2 : 0;
-    return {
-      id: note.id, title: note.title || '未命名', kind: kindOf(note),
-      x: 500 + Math.cos(ang) * rad + (rnd() - 0.5) * 24,
-      y: 340 + Math.sin(ang) * rad * 0.72 + (rnd() - 0.5) * 24
-    };
-  });
-  const byId = new Map(nodes.map(n => [n.id, n]));
-  if (nodes.length === 1) { nodes[0].x = 500; nodes[0].y = 340; }
-  else {
-    for (let step = 0; step < 160; step++) {
-      for (const n of nodes) { n.vx = (n.vx || 0) + (500 - n.x) * 0.012; n.vy = (n.vy || 0) + (340 - n.y) * 0.012; }
-      for (let i = 0; i < nodes.length; i++) for (let j = i + 1; j < nodes.length; j++) {
-        let dx = nodes[j].x - nodes[i].x, dy = nodes[j].y - nodes[i].y;
-        const dist = Math.hypot(dx, dy) || 1;
-        const force = 9800 / (dist * dist) + (dist < 190 ? (190 - dist) * 0.08 : 0);
-        const fx = force * dx / dist, fy = force * dy / dist;
-        nodes[i].vx = (nodes[i].vx || 0) - fx; nodes[i].vy = (nodes[i].vy || 0) - fy;
-        nodes[j].vx = (nodes[j].vx || 0) + fx; nodes[j].vy = (nodes[j].vy || 0) + fy;
-      }
-      for (const edge of edges) {
-        const a = byId.get(edge.a), b = byId.get(edge.b);
-        if (!a || !b) continue;
-        const dx = b.x - a.x, dy = b.y - a.y, dist = Math.hypot(dx, dy) || 1;
-        const force = (dist - (edge.kind === 'link' ? 230 : 280)) * 0.015;
-        a.vx = (a.vx || 0) + dx / dist * force; a.vy = (a.vy || 0) + dy / dist * force;
-        b.vx = (b.vx || 0) - dx / dist * force; b.vy = (b.vy || 0) - dy / dist * force;
-      }
-      for (const n of nodes) {
-        n.vx = (n.vx || 0) * 0.78; n.vy = (n.vy || 0) * 0.78;
-        n.x = Math.max(70, Math.min(930, n.x + n.vx));
-        n.y = Math.max(50, Math.min(630, n.y + n.vy));
-      }
-    }
-  }
-  return { nodes, edges, truncated: state.notes.length > notes.length };
-}
-
+const GRAPH_LIMIT = 160;
+const MOOD_CYCLE = ['auto', 'dawn', 'day', 'dusk', 'night'];
+const MOOD_NAME = { auto: '随时辰', dawn: '晨曦', day: '晴蓝', dusk: '暮色', night: '星夜' };
+const MOOD_KEY = 'rr-cosmos-mood';
+let cosmos = null;
+let cosmosModel = null;
 let graphSig = '';
-function renderGraph(forceFit) {
+let graphMood = (() => {
+  try { const m = localStorage.getItem(MOOD_KEY); return MOOD_CYCLE.includes(m) ? m : 'auto'; } catch { return 'auto'; }
+})();
+let graphTilt = false;
+
+function syncMoodButton() {
+  const lbl = $('#graph-mood .menu-label');
+  if (lbl) lbl.textContent = `天色 · ${MOOD_NAME[graphMood] || '随时辰'}`;
+}
+
+export function getGraphMood() { return graphMood; }
+export function getGraphTilt() { return graphTilt; }
+export function setGraphTilt(on) {
+  graphTilt = !!on;
+  const btn = $('#graph-tilt');
+  if (btn) {
+    btn.setAttribute('aria-pressed', graphTilt ? 'true' : 'false');
+    const lbl = btn.querySelector('.menu-label');
+    if (lbl) lbl.textContent = graphTilt ? '平视星图' : '2.5D 立体';
+  }
+  ensureCosmos()?.setTilt(graphTilt);
+}
+export function openAiSettingsDialog() { openAiSettings(); }
+export function searchGraph(q) {
+  const input = $('#graph-search');
+  if (!input) return false;
+  setGraphSearch(true);
+  input.value = String(q || '');
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  return true;
+}
+
+export function setGraphMood(mood, animate = true) {
+  graphMood = MOOD_CYCLE.includes(mood) ? mood : 'auto';
+  try { localStorage.setItem(MOOD_KEY, graphMood); } catch {}
+  syncMoodButton();
+  ensureCosmos()?.setMood(graphMood, animate);
+}
+
+function ensureCosmos() {
+  if (cosmos) return cosmos;
   const stage = $('#graph-stage');
-  const world = $('#graph-world');
-  const empty = $('#graph-empty');
-  const title = $('#graph-title');
-  if (!stage || !world) return;
-  const model = graphModel();
-  const sig = model.nodes.map(n => n.id + n.kind).join(',') + '|' + model.edges.map(e => e.a + e.b + e.kind).join(',');
-  if (title) {
-    const focus = state.notes.find(n => n.id === state.focusId);
-    title.textContent = focus ? '围绕「' + (focus.title || '未命名') + '」' : '个人知识网络';
+  if (!stage || !$('#graph-map')) return null;
+  cosmos = new Cosmos({
+    stage, plane: $('#graph-plane'), world: $('#graph-world'), sky: $('#graph-sky'), map: $('#graph-map'),
+    mood: graphMood,
+    onSelect: id => selectGraphNode(id),
+    onBackground: () => { if (state.focusId) clearGraphFocus(); },
+    onDiveIn: starId => diveFromCosmos(starId)
+  });
+  return cosmos;
+}
+
+function graphNotes() {
+  return state.notes.slice().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, GRAPH_LIMIT);
+}
+
+function renderGraph(forceFit) {
+  const c = ensureCosmos();
+  if (!c) return;
+  const notes = graphNotes();
+  const sig = notes.map(n => [n.id, n.title, (n.tags || []).join(','), kindOf(n), (n.body || '').length > 360 || /##\s*判断/.test(n.body || '')].join(':')).sort().join('|')
+    + '#' + state.links.map(l => l.fromId + '>' + l.toId).sort().join(',');
+  const changed = sig !== graphSig || !cosmosModel;
+  if (changed) {
+    graphSig = sig;
+    cosmosModel = layoutCosmos(notes, state.links, kindOf);
+    c.setModel(cosmosModel);
   }
-  if (state.focusId && !model.nodes.some(n => n.id === state.focusId)) {
+  const s = cosmosModel.stats;
+  $('#graph-empty')?.classList.toggle('hidden', s.stars > 0);
+  if (state.focusId && !cosmosModel.stars.some(st => st.id === state.focusId)) {
     const outside = state.notes.some(n => n.id === state.focusId);
-    state.focusId = null;
-    $('#graph-card')?.classList.add('hidden');
-    if (outside) api.toast('这条笔记不在当前图谱里。图谱只画最近 120 条。');
+    clearGraphFocus();
+    if (outside) api.toast(`这条笔记不在星海里。星海只点亮最近 ${GRAPH_LIMIT} 条。`);
+  } else if (state.focusId && !$('#graph-card')?.classList.contains('hidden')) {
+    fillGraphCard(state.focusId);
   }
-  if (!model.nodes.length) {
-    world.replaceChildren();
-    empty?.classList.remove('hidden');
-    $('#graph-card')?.classList.add('hidden');
-    return;
-  }
-  empty?.classList.add('hidden');
-  const near = neighborSet(state.focusId, model.edges);
-  world.replaceChildren();
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  svg.setAttribute('class', 'graph-edges');
-  svg.setAttribute('viewBox', '0 0 1000 680');
-  for (const edge of model.edges) {
-    const a = model.nodes.find(n => n.id === edge.a);
-    const b = model.nodes.find(n => n.id === edge.b);
-    if (!a || !b) continue;
-    const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-    line.setAttribute('x1', a.x); line.setAttribute('y1', a.y);
-    line.setAttribute('x2', b.x); line.setAttribute('y2', b.y);
-    const dim = state.focusId && !(near.has(edge.a) && near.has(edge.b));
-    line.setAttribute('class', 'edge ' + edge.kind + (dim ? ' dim' : ''));
-    svg.appendChild(line);
-  }
-  world.appendChild(svg);
-  for (const node of model.nodes) {
-    const btn = h('button', 'gnode kind-' + node.kind + (node.id === state.focusId ? ' on' : '') + (state.focusId && !near.has(node.id) ? ' dim' : ''));
-    btn.type = 'button';
-    btn.style.left = node.x + 'px';
-    btn.style.top = node.y + 'px';
-    btn.textContent = node.title.length > 12 ? node.title.slice(0, 12) + '…' : node.title;
-    btn.onclick = e => { e.stopPropagation(); selectGraphNode(node.id); };
-    world.appendChild(btn);
-  }
-  const changed = sig !== graphSig;
-  graphSig = sig;
-  if (forceFit || (changed && stage.dataset.fit !== '1')) requestAnimationFrame(fitGraph);
-  if (model.truncated) stage.dataset.more = '1';
+  c.setFocus(state.focusId);
+  c.setActive(!!$('#pane-graph')?.classList.contains('on'));
+  if (forceFit || (changed && !c.userMoved)) c.fit(!changed);
 }
 
-function neighborSet(id, edges) {
-  const set = new Set(id ? [id] : []);
-  if (!id) return set;
-  for (const edge of edges) {
-    if (edge.a === id) set.add(edge.b);
-    if (edge.b === id) set.add(edge.a);
-  }
-  return set;
+function clearGraphFocus() {
+  state.focusId = null;
+  cosmos?.setFocus(null);
+  $('#graph-card')?.classList.add('hidden');
 }
 
-function selectGraphNode(id) {
+function selectGraphNode(id, center = false) {
+  const c = ensureCosmos();
+  if (!c) return;
+  if (!cosmosModel?.stars.some(s => s.id === id)) renderGraph(false);
   state.focusId = id;
-  renderGraph(false);
-  if (state.focusId !== id) return;
+  c.setFocus(id);
+  if (!fillGraphCard(id)) return;
+  c.reveal(id, center);
+}
+
+function fillGraphCard(id) {
   const card = $('#graph-card');
   const note = state.notes.find(n => n.id === id);
-  if (!card || !note) return;
+  const star = cosmosModel?.stars.find(s => s.id === id);
+  if (!card || !note || !star) return false;
+  const fresh = card.classList.contains('hidden');
   card.classList.remove('hidden');
+  if (fresh) { card.style.animation = 'none'; void card.offsetWidth; card.style.animation = ''; }
+  card.style.setProperty('--h', star.hue);
   card.replaceChildren();
-  card.append(h('span', 'kind', kindLabel(note)), h('strong', '', note.title || '未命名'));
+  const top = h('div', 'gc-top');
+  const cls = h('span', 'gc-class mag-' + star.mag, `${magLabel(star.mag)} · ${star.frontier ? '未测绘暗域' : star.sector + ' 星域'}`);
+  const close = h('button', 'gc-close');
+  close.type = 'button';
+  close.setAttribute('aria-label', '关闭');
+  close.title = '关闭';
+  close.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 7.5l9 9M16.5 7.5l-9 9"/></svg>';
+  close.onclick = () => {
+    const btn = [...document.querySelectorAll('#graph-world .gnode')].find(b => b.dataset.id === id);
+    clearGraphFocus();
+    btn?.focus({ preventScroll: true });
+  };
+  top.append(cls, close);
+  card.append(top, h('strong', 'gc-title', note.title || '未命名'));
   const preview = (note.quote || note.body || '').replace(/\s+/g, ' ').trim();
-  if (preview) card.append(h('p', '', preview.slice(0, 140)));
-  const row = h('div', 'card-actions');
-  const open = h('button', 'btn primary', '打开笔记');
-  open.type = 'button';
-  open.onclick = () => { showPane('knowledge'); openEditor(note.id); };
-  const center = h('button', 'btn ghost', '查看全部');
-  center.type = 'button';
-  center.onclick = () => { state.focusId = null; card.classList.add('hidden'); renderGraph(false); };
-  row.append(open, center);
-  if (note.bookId && note.passageId) {
-    const back = h('button', 'btn ghost', '回到原文');
-    back.type = 'button';
-    back.onclick = () => api.openPassage(note.bookId, note.passageId);
-    row.appendChild(back);
-  }
-  card.appendChild(row);
+  if (preview) card.append(h('p', 'gc-preview', preview.slice(0, 160)));
+  const meta = h('div', 'gc-meta');
+  for (const tag of (note.tags || []).slice(0, 4)) meta.append(h('span', 'gc-tag', '#' + tag));
+  meta.append(h('span', 'gc-links', star.links ? `${star.links} 条航线` : '尚无航线'));
+  if (note.bookTitle) meta.append(h('span', 'gc-src', '《' + note.bookTitle + '》'));
+  card.append(meta);
+  const row = h('div', 'gc-actions');
+  const act = (label, cls, fn) => { const b = h('button', cls, label); b.type = 'button'; b.onclick = fn; row.append(b); return b; };
+  act('编辑', 'gc-primary', () => { showPane('knowledge'); openEditor(note.id); });
+  if (note.bookId && note.passageId) act('跃迁原文', '', () => api.openPassage(note.bookId, note.passageId));
+  act('聚焦邻域', '', () => cosmos?.focusNeighborhood(note.id));
+  act('问 AI', '', () => openAssistant({
+    title: '问 AI',
+    quote: (note.quote || note.body || note.title || '').trim(),
+    context: `星海 · ${star.frontier ? '未测绘暗域' : star.sector + ' 星域'} · 「${note.title || '未命名'}」`,
+    bookId: note.bookId || null,
+    bookTitle: note.bookTitle || ''
+  }));
+  card.append(row);
+  return true;
 }
 
 export function fitGraph() {
-  const stage = $('#graph-stage');
-  if (!stage) return;
-  const rect = stage.getBoundingClientRect();
-  if (rect.width < 40 || rect.height < 40) return;
-  const nodes = [...stage.querySelectorAll('.gnode')];
-  if (!nodes.length) {
-    stage.style.setProperty('--gk', '0.8');
-    stage.style.setProperty('--gx', '0px');
-    stage.style.setProperty('--gy', '0px');
-    stage.dataset.fit = '1';
-    return;
-  }
-  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  for (const node of nodes) {
-    const x = parseFloat(node.style.left) || 0;
-    const y = parseFloat(node.style.top) || 0;
-    minX = Math.min(minX, x - 100);
-    maxX = Math.max(maxX, x + 100);
-    minY = Math.min(minY, y - 36);
-    maxY = Math.max(maxY, y + 36);
-  }
-  const bw = Math.max(220, maxX - minX);
-  const bh = Math.max(140, maxY - minY);
-  const k = Math.min((rect.width - 72) / bw, (rect.height - 72) / bh, 1.65);
-  const cx = (minX + maxX) / 2;
-  const cy = (minY + maxY) / 2;
-  stage.style.setProperty('--gk', String(Math.max(0.45, k)));
-  stage.style.setProperty('--gx', ((500 - cx) * k) + 'px');
-  stage.style.setProperty('--gy', ((340 - cy) * k) + 'px');
-  stage.dataset.fit = '1';
+  const c = ensureCosmos();
+  if (!c) return;
+  c.resize();
+  c.fit(false);
 }
 
-function zoomBy(factor) {
-  const stage = $('#graph-stage');
-  if (!stage) return;
-  const cur = parseFloat(stage.style.getPropertyValue('--gk')) || parseFloat(getComputedStyle(stage).getPropertyValue('--gk')) || 1;
-  const next = Math.min(2.5, Math.max(0.4, cur * factor));
-  const ratio = next / cur;
-  stage.style.setProperty('--gk', String(next));
-  stage.style.setProperty('--gx', (readPx('--gx') * ratio) + 'px');
-  stage.style.setProperty('--gy', (readPx('--gy') * ratio) + 'px');
-  stage.dataset.fit = '1';
+function zoomBy(factor) { ensureCosmos()?.zoomBy(factor); }
+export function zoomGraph(factor) { zoomBy(factor); }
+
+let tourCursor = 0;
+export function exploreCosmos(mode = 'tour') {
+  renderGraph(false);
+  const stars = cosmosModel?.stars || [];
+  if (!stars.length) return null;
+  let pool = stars;
+  if (mode === 'frontier') {
+    const f = stars.filter(s => s.frontier);
+    if (f.length) pool = f;
+  } else {
+    const rank = s => (s.mag === 'beacon' ? 3 : s.mag === 'star' ? 2 : 1) * 10 + (s.links || 0);
+    pool = stars.slice().sort((a, b) => rank(b) - rank(a));
+  }
+  const curIdx = pool.findIndex(s => s.id === state.focusId);
+  const nextIdx = curIdx >= 0 ? (curIdx + 1) % pool.length : (tourCursor++) % pool.length;
+  const pick = pool[nextIdx] || pool[0];
+  if (!pick) return null;
+  selectGraphNode(pick.id, true);
+  return { id: pick.id, title: pick.title, sector: pick.frontier ? '未测绘暗域' : pick.sector, links: pick.links || 0, frontier: !!pick.frontier };
 }
 
-function readPx(name) {
-  const stage = $('#graph-stage');
-  const raw = stage?.style.getPropertyValue(name) || '0';
-  return parseFloat(raw) || 0;
+export function focusStarByQuery(query) {
+  renderGraph(false);
+  const q = String(query || '').trim();
+  const stars = cosmosModel?.stars || [];
+  if (!q || !stars.length) return null;
+  let best = null, bestScore = 0;
+  for (const s of stars) {
+    const n = state.notes.find(x => x.id === s.id);
+    const score = Math.max(
+      fuzzyScore(s.title, q) * 1.15,
+      fuzzyScore(s.sector || '', q),
+      ...(s.tags || []).map(t => fuzzyScore(t, q)),
+      n ? fuzzyScore((n.quote || '') + ' ' + (n.body || '').slice(0, 120), q) * 0.72 : 0
+    );
+    if (score > bestScore) { bestScore = score; best = s; }
+  }
+  if (!best || bestScore < 75) return null;
+  selectGraphNode(best.id, true);
+  return { id: best.id, title: best.title, sector: best.frontier ? '未测绘暗域' : best.sector };
+}
+
+export function focusGraphNeighborhood() {
+  renderGraph(false);
+  const c = ensureCosmos();
+  const stars = cosmosModel?.stars || [];
+  if (!c || !stars.length) return null;
+  let id = state.focusId;
+  if (!id || !stars.some(s => s.id === id)) {
+    const top = stars.find(s => s.links > 0) || stars[0];
+    id = top.id;
+    selectGraphNode(id, false);
+  }
+  c.focusNeighborhood(id);
+  const st = stars.find(s => s.id === id);
+  return st ? { title: st.title, links: st.links || 0 } : null;
+}
+
+export async function linkFocusedStarTo(targetQuery) {
+  renderGraph(false);
+  const stars = cosmosModel?.stars || [];
+  if (!state.focusId || !stars.length) return { ok: false, reason: 'no-focus' };
+  const q = String(targetQuery || '').trim();
+  let target = null, bestScore = 0;
+  for (const s of stars) {
+    if (s.id === state.focusId) continue;
+    const score = Math.max(fuzzyScore(s.title, q) * 1.15, fuzzyScore(s.sector || '', q), ...(s.tags || []).map(t => fuzzyScore(t, q)));
+    if (score > bestScore) { bestScore = score; target = s; }
+  }
+  if (!target || bestScore < 75) return { ok: false, reason: 'not-found' };
+  const from = stars.find(s => s.id === state.focusId);
+  await linkNotes(state.focusId, target.id);
+  await refreshWorkspace();
+  renderGraph(false);
+  selectGraphNode(state.focusId, false);
+  ensureCosmos()?.focusNeighborhood(state.focusId);
+  return { ok: true, from: from?.title || '', to: target.title };
+}
+
+export function setGraphSearch(open) {
+  const row = $('#graph-search-row');
+  if (!row) return;
+  row.hidden = !open;
+  if (open) $('#graph-search')?.focus({ preventScroll: true });
 }
 
 let aiToken = 0;
@@ -560,31 +822,43 @@ export function openAssistant(opts) {
   const quote = String(opts?.quote || '').trim();
   if (!quote) { api.toast('没有可以解释的文字'); return; }
   const token = ++aiToken;
+  const bot = getActiveBot();
   state.ai = { ...opts, quote, answer: '', points: extractKeyPoints(quote), token };
-  $('#ai-title').textContent = 'AI 解释';
-  $('#ai-quote').textContent = quote.length > 280 ? quote.slice(0, 280) + '…' : quote;
+  $('#ai-title').textContent = `${bot?.name || 'Zone'} · AI 解读`;
+  const sub = $('#ai-sub');
+  if (sub) sub.textContent = opts?.context ? String(opts.context).slice(0, 34) : '选中段落 · 深度伴读';
+  const av = $('#ai-bot-av');
+  if (av && bot) av.innerHTML = renderBotSvg(bot.shape, bot.accent, bot.id);
+  $('#ai-quote').textContent = quote.length > 260 ? quote.slice(0, 260) + '…' : quote;
   const body = $('#ai-body');
   body.replaceChildren();
   const list = h('ul', 'points');
   for (const point of state.ai.points) list.append(h('li', '', point));
   if (!aiConfigured()) {
-    body.append(h('p', 'ai-banner', '还没有配置模型。下面是这台设备直接抽出的要点，不需要密钥，也不会把文字发出去。'));
-    const open = h('button', 'btn ghost', '打开 AI 设置');
+    body.append(h('p', 'ai-banner', '尚未连接 AI 账号，以下是本地提炼的要点。连接订阅账号即可获得深度伴读解析。'));
+    const open = h('button', 'ai-foot-pill primary', '连接 AI 账号');
     open.type = 'button';
     open.onclick = () => { mask.classList.add('hidden'); openAiSettings(); };
     body.append(open);
   } else {
-    const wait = h('p', 'ai-wait', '正在请模型解释…');
-    body.append(wait);
+    const skel = h('div', 'ai-skel');
+    skel.innerHTML = '<i></i><i></i><i></i>';
+    body.append(skel);
+    mask.classList.add('thinking');
     explainText(quote, opts.context || '').then(text => {
       if (token !== aiToken) return;
-      wait.remove();
+      mask.classList.remove('thinking');
+      skel.remove();
       state.ai.answer = text;
       const ans = h('div', 'ai-answer', text);
       body.prepend(ans);
+      const svg = $('#ai-bot-av .bot-glyph');
+      if (svg) triggerBotMood(svg, 'laugh');
+      try { navigator.vibrate?.([10, 24, 12]); } catch {}
     }).catch(err => {
       if (token !== aiToken) return;
-      wait.textContent = '模型没有完成解释：' + (err.message || err) + '。下面仍是本地要点。';
+      mask.classList.remove('thinking');
+      skel.replaceWith(h('p', 'ai-wait', '解读暂未完成：' + (err.message || err)));
     });
   }
   if (state.ai.points.length) {
@@ -598,15 +872,7 @@ export function openAssistant(opts) {
 }
 
 function openAiSettings() {
-  const cfg = getAiConfig();
-  $('#ai-base').value = cfg.baseUrl || '';
-  $('#ai-model').value = cfg.model || '';
-  $('#ai-key').value = '';
-  $('#ai-key').placeholder = cfg.apiKey ? '已保存在这台设备，留空则不修改' : '只保存在这台设备';
-  $('#ai-settings-status').textContent = cfg.apiKey ? '这台设备上已经有一把密钥。' : '还没有密钥。不填写也可以继续阅读，解释会使用本地要点。';
-  const sheet = $('#settings-mask');
-  sheet.classList.remove('hidden');
-  holdFocus(sheet);
+  openAccountsSheet();
 }
 
 const focusReturn = new WeakMap();
@@ -635,12 +901,6 @@ function releaseFocus(mask) {
   if (prev?.focus) prev.focus();
 }
 export function dismissAssistant() {
-  const settings = $('#settings-mask');
-  if (settings && !settings.classList.contains('hidden')) {
-    settings.classList.add('hidden');
-    releaseFocus(settings);
-    return true;
-  }
   const ai = $('#ai-mask');
   if (ai && !ai.classList.contains('hidden')) {
     aiToken++;
@@ -676,58 +936,50 @@ async function saveAssistantNote() {
   api.toast('已存入知识库');
 }
 
-function bindGraphPointer() {
-  const stage = $('#graph-stage');
-  if (!stage) return;
-  let pan = null;
-  stage.addEventListener('pointerdown', e => {
-    if (e.button != null && e.button !== 0) return;
-    if (e.target.closest('.gnode, .graph-card, .legend, button')) return;
-    stage.classList.add('panning');
-    pan = { x: e.clientX, y: e.clientY, gx: readPx('--gx'), gy: readPx('--gy'), id: e.pointerId };
-    stage.setPointerCapture(e.pointerId);
-  });
-  stage.addEventListener('pointermove', e => {
-    if (!pan || pan.id !== e.pointerId) return;
-    stage.style.setProperty('--gx', (pan.gx + e.clientX - pan.x) + 'px');
-    stage.style.setProperty('--gy', (pan.gy + e.clientY - pan.y) + 'px');
-  });
-  const end = e => {
-    if (!pan || (e && pan.id !== e.pointerId)) return;
-    pan = null;
-    stage.classList.remove('panning');
-  };
-  stage.addEventListener('pointerup', end);
-  stage.addEventListener('pointercancel', end);
-  stage.addEventListener('wheel', e => {
-    e.preventDefault();
-    zoomBy(e.deltaY < 0 ? 1.08 : 0.92);
-  }, { passive: false });
-}
-
 export function workspaceHandleBack() {
   if (!$('#library')?.classList.contains('active')) return false;
   if ($('#note-editor') && !$('#note-editor').classList.contains('hidden')) { closeEditor(); return true; }
+  if ($('#pane-knowledge')?.classList.contains('on') && $('#k-find-bar') && !$('#k-find-bar').hidden) {
+    setKnowledgeFind(false);
+    return true;
+  }
   if ($('#graph-card') && !$('#graph-card').classList.contains('hidden')) {
-    state.focusId = null;
-    $('#graph-card').classList.add('hidden');
-    renderGraph(false);
+    clearGraphFocus();
+    return true;
+  }
+  if ($('#pane-graph')?.classList.contains('on') && $('#graph-search-row') && !$('#graph-search-row').hidden) {
+    $('#graph-search').value = '';
+    setGraphSearch(false);
     return true;
   }
   const onShelf = $('#pane-shelf')?.classList.contains('on');
-  if (!onShelf) { showPane('shelf'); return true; }
+  if (!onShelf) { showPane('shelf', { whisper: true }); return true; }
   return false;
 }
 
-async function exportOutline() {
+export async function exportOutline() {
   const notes = filteredNotes();
-  if (!notes.length) { api.toast('没有可以导出的笔记'); return; }
+  if (!notes.length) { api.toast('没有可以导出的笔记'); return false; }
   const md = notes.map(note => {
     const tags = (note.tags || []).map(tag => '#' + tag).join(' ');
     return ['## ' + (note.title || '未命名'), tags, note.quote ? '> ' + note.quote : '', note.body || ''].filter(Boolean).join('\n\n');
   }).join('\n\n---\n\n');
   const ok = await api.copyText(md);
   api.toast(ok ? '已复制大纲，可以贴进写作' : '复制失败');
+  return ok;
+}
+
+export async function createDecisionNote() {
+  const note = await createNote({
+    title: '一次判断',
+    kind: 'note',
+    tags: [],
+    body: '## 问题\n\n\n## 手里的材料\n\n\n## 判断\n\n'
+  });
+  await refreshWorkspace();
+  showPane('knowledge');
+  openEditor(note.id);
+  return note;
 }
 
 export function initWorkspace(nextApi) {
@@ -736,28 +988,79 @@ export function initWorkspace(nextApi) {
     btn.addEventListener('click', () => showPane(btn.dataset.pane));
   });
   $('#btn-new-note')?.addEventListener('click', () => { showPane('knowledge'); openEditor(null); });
-  $('#btn-new-decision')?.addEventListener('click', async () => {
-    const note = await createNote({
-      title: '一次判断',
-      kind: 'note',
-      tags: [],
-      body: '## 问题\n\n\n## 手里的材料\n\n\n## 判断\n\n'
-    });
-    await refreshWorkspace();
-    showPane('knowledge');
-    openEditor(note.id);
-  });
+  (() => {
+    const ed = $('#note-editor');
+    if (!ed) return;
+    let sx = 0, sy = 0, edge = false;
+    ed.addEventListener('pointerdown', e => {
+      sx = e.clientX; sy = e.clientY; edge = sx <= 36;
+    }, { passive: true });
+    ed.addEventListener('pointerup', e => {
+      if (!edge) return;
+      edge = false;
+      const dx = e.clientX - sx, dy = Math.abs(e.clientY - sy);
+      if (dx > 54 && dx > dy * 1.4) closeEditor();
+    }, { passive: true });
+  })();
+  $('#btn-new-decision')?.addEventListener('click', () => createDecisionNote());
   $('#btn-export-notes')?.addEventListener('click', () => exportOutline());
   $('#note-search')?.addEventListener('input', e => { state.filter.q = e.target.value; renderNotes(); });
+  $('#note-search-clear')?.addEventListener('click', () => {
+    $('#note-search').value = '';
+    state.filter.q = '';
+    renderNotes();
+    $('#note-search').focus({ preventScroll: true });
+  });
+  $('#btn-k-find-close')?.addEventListener('click', () => setKnowledgeFind(false));
+  $('#k-filter-chip')?.addEventListener('click', () => {
+    state.filter.q = ''; state.filter.kind = 'all'; state.filter.tag = '';
+    if ($('#note-search')) $('#note-search').value = '';
+    renderNotes();
+  });
   $('#btn-appearance')?.addEventListener('click', () => nextApi.cycleAppearance?.());
   $('#btn-ai-settings')?.addEventListener('click', () => openAiSettings());
   $('#ai-close')?.addEventListener('click', () => dismissAssistant());
   $('#ai-save')?.addEventListener('click', () => saveAssistantNote());
+  $('#ai-copy')?.addEventListener('click', async () => {
+    const txt = [state.ai?.quote ? `「${state.ai.quote}」` : '', state.ai?.answer || (state.ai?.points || []).join('\n')].filter(Boolean).join('\n\n');
+    if (!txt) return;
+    await api.copyText?.(txt);
+    api.toast('已复制解读内容');
+  });
+  $('#ai-to-kb')?.addEventListener('click', () => {
+    const txt = [state.ai?.quote ? `摘录：${state.ai.quote.slice(0, 140)}` : '', state.ai?.answer || (state.ai?.points || []).join('；')].filter(Boolean).join('\n');
+    if (!txt) return;
+    importMemoryText(txt.slice(0, 560), { source: state.ai?.bookTitle ? `《${state.ai.bookTitle}》AI 解读` : 'AI 解读', scope: 'global', kind: 'memory' });
+    api.toast('已存入云端知识库');
+  });
+  $('#ai-quick-chips')?.addEventListener('click', e => {
+    const btn = e.target.closest('[data-ai-q]');
+    if (!btn) return;
+    const qInp = $('#ai-q');
+    if (qInp) {
+      qInp.value = btn.dataset.aiQ || '';
+      $('#ai-ask')?.requestSubmit();
+    }
+  });
+  (() => {
+    const sheet = $('#ai-mask .ai-glass-sheet');
+    if (!sheet) return;
+    let sy = 0, active = false;
+    sheet.addEventListener('pointerdown', e => {
+      if (!e.target.closest('.ai-glass-grip, .ai-glass-head')) return;
+      sy = e.clientY; active = true;
+    }, { passive: true });
+    sheet.addEventListener('pointerup', e => {
+      if (!active) return;
+      active = false;
+      if (e.clientY - sy > 64) dismissAssistant();
+    }, { passive: true });
+  })();
   $('#ai-ask')?.addEventListener('submit', async e => {
     e.preventDefault();
     const question = $('#ai-q').value.trim();
     if (!question) return;
-    if (!aiConfigured()) { api.toast('先在 AI 设置里保存密钥'); openAiSettings(); return; }
+    if (!aiConfigured()) { api.toast('先连接一个 AI 账号'); openAiSettings(); return; }
     const token = state.ai?.token;
     const slot = h('p', 'ai-wait', '正在回答…');
     $('#ai-body').prepend(slot);
@@ -775,56 +1078,34 @@ export function initWorkspace(nextApi) {
       slot.textContent = '没有得到回答：' + (err.message || err);
     }
   });
-  $('#ai-settings')?.addEventListener('submit', e => {
-    e.preventDefault();
-    const typed = $('#ai-key').value.trim();
-    const saved = saveAiConfig({
-      baseUrl: $('#ai-base').value.trim(),
-      model: $('#ai-model').value.trim(),
-      apiKey: typed || null
-    });
-    $('#ai-key').value = '';
-    $('#ai-settings-status').textContent = saved.hasKey ? '已保存。密钥只在这台设备上。' : '已保存接口和模型。还没有密钥。';
-    api.toast('AI 设置已保存');
+  $('#graph-reset')?.addEventListener('click', () => ensureCosmos()?.fit(true));
+  $('#btn-graph-search-close')?.addEventListener('click', () => {
+    $('#graph-search').value = '';
+    clearGraphFocus();
+    setGraphSearch(false);
   });
-  $('#ai-settings-cancel')?.addEventListener('click', () => dismissAssistant());
-  $('#ai-settings-clear')?.addEventListener('click', () => {
-    clearAiKey();
-    $('#ai-key').value = '';
-    $('#ai-key').placeholder = '只保存在这台设备';
-    $('#ai-settings-status').textContent = '已清除这台设备上的密钥。';
-    api.toast('已清除密钥');
-  });
-  $('#ai-settings-test')?.addEventListener('click', async () => {
-    const status = $('#ai-settings-status');
-    const typed = $('#ai-key').value.trim();
-    const saved = getAiConfig();
-    const trial = {
-      baseUrl: $('#ai-base').value.trim() || saved.baseUrl,
-      model: $('#ai-model').value.trim() || saved.model,
-      apiKey: typed || saved.apiKey
-    };
-    if (!trial.apiKey) { status.textContent = '请先填写密钥。测试不会把它保存下来。'; return; }
-    status.textContent = '正在测试…密钥不会因此保存。';
-    try {
-      const text = await testAi(trial);
-      status.textContent = '测试成功：' + text.slice(0, 40) + (typed ? '。要留下这把密钥，请再点保存。' : '');
-    } catch (err) {
-      status.textContent = '测试没有成功：' + (err.message || err);
-    }
-  });
-  $('#graph-in')?.addEventListener('click', () => zoomBy(1.16));
-  $('#graph-out')?.addEventListener('click', () => zoomBy(1 / 1.16));
-  $('#graph-reset')?.addEventListener('click', () => fitGraph());
   $('#graph-search')?.addEventListener('input', e => {
     const q = e.target.value.trim().toLowerCase();
-    if (!q) { state.focusId = null; $('#graph-card')?.classList.add('hidden'); renderGraph(false); return; }
-    const hit = state.notes.find(n => (n.title || '').toLowerCase().includes(q) || (n.tags || []).some(t => t.toLowerCase().includes(q)));
-    if (hit) selectGraphNode(hit.id);
+    if (!q) { clearGraphFocus(); return; }
+    renderGraph(false);
+    const stars = cosmosModel?.stars || [];
+    const hit = stars.find(s => s.title.toLowerCase().startsWith(q))
+      || stars.find(s => s.title.toLowerCase().includes(q))
+      || stars.find(s => s.tags.some(t => t.toLowerCase().includes(q)))
+      || stars.find(s => s.sector.toLowerCase().includes(q));
+    if (hit) selectGraphNode(hit.id, true);
   });
-  bindGraphPointer();
-  window.addEventListener('resize', () => {
-    if ($('#pane-graph')?.classList.contains('on')) fitGraph();
+  $('#graph-mood')?.addEventListener('click', () => {
+    const next = MOOD_CYCLE[(MOOD_CYCLE.indexOf(graphMood) + 1) % MOOD_CYCLE.length];
+    setGraphMood(next, true);
+  });
+  syncMoodButton();
+  $('#graph-tilt')?.addEventListener('click', e => {
+    const on = e.currentTarget.getAttribute('aria-pressed') !== 'true';
+    e.currentTarget.setAttribute('aria-pressed', on ? 'true' : 'false');
+    const lbl = e.currentTarget.querySelector('.menu-label');
+    if (lbl) lbl.textContent = on ? '平视星图' : '2.5D 立体';
+    ensureCosmos()?.setTilt(on);
   });
   refreshWorkspace().catch(err => console.warn(err));
 }

@@ -1,4 +1,3 @@
-// 极简 IndexedDB 封装
 const DB_NAME = 'shufang', DB_VER = 3;
 let dbp;
 function open() {
@@ -35,7 +34,6 @@ export const db = {
   put: (store, val) => tx(store, 'readwrite', s => s.put(val)),
   del: (store, key) => tx(store, 'readwrite', s => s.delete(key)),
   all: (store) => tx(store, 'readonly', s => s.getAll()),
-  // 在同一个事务里读-改-写，避免并发更新互相覆盖
   update(store, key, patch) {
     return open().then(db => new Promise((res, rej) => {
       const t = db.transaction(store, 'readwrite'); const s = t.objectStore(store);
@@ -51,7 +49,6 @@ export const db = {
       t.onabort = () => rej(t.error || new Error('事务中止'));
     }));
   },
-  // 跨表事务。fn 里发起的请求要在事务结束前完成。
   run(stores, fn) {
     return open().then(database => new Promise((res, rej) => {
       const t = database.transaction(stores, 'readwrite');

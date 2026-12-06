@@ -1,4 +1,3 @@
-// 浏览器冒烟：批量导入、阅读、高亮、复制、摘录、书签、离线。样书只写在临时目录。
 import { spawn } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -271,7 +270,7 @@ await page.setOfflineMode(true);
 await page.reload({ waitUntil: 'domcontentloaded' });
 await page.waitForFunction(() => window.__app && document.querySelectorAll('.book').length === 7);
 const offlineTitle = await page.$eval('h1', el => el.textContent);
-if (offlineTitle !== '我的书房') throw new Error('离线页面标题不对');
+if (offlineTitle !== 'Zone') throw new Error('离线页面标题不对');
 
 if (errors.length) throw new Error('页面报错：\\n' + errors.join('\\n'));
 const tweet = await fetch(base + '/tweet-to-text/index.html');

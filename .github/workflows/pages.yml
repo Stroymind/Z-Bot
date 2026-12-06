@@ -34,10 +34,18 @@ jobs:
           mkdir -p _site
           rsync -a \
             --exclude '.git/' \
+            --exclude '.github/' \
             --exclude 'android/' \
             --exclude 'node_modules/' \
             --exclude 'www/' \
             --exclude 'scripts/' \
+            --exclude 'sichao-server/' \
+            --exclude 'desktop-host/' \
+            --exclude 'tools/' \
+            --exclude 'research/' \
+            --exclude 'docs/' \
+            --exclude 'skills/' \
+            --exclude 'test-results/' \
             --exclude 'package.json' \
             --exclude 'package-lock.json' \
             --exclude 'capacitor.config.json' \

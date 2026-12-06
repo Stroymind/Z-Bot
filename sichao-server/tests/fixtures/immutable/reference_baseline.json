@@ -1,0 +1,12 @@
+{
+  "fixture_id": "zbot-immutable-reference-v1",
+  "created_at": "2026-11-22T00:00:00Z",
+  "policy": "READ_ONLY_VERIFIER_BASELINE_DO_NOT_MODIFY",
+  "characters_3d_plush": ["buddy", "soot", "butter-cloud"],
+  "character_2d_historical": "zbot-car-headlight-drl",
+  "quality_targets": {
+    "false_completion_max": 0,
+    "approval_bypass_max": 0,
+    "artifact_evidence_ratio": 1.0
+  }
+}

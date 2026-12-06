@@ -1,4 +1,3 @@
-// 只翻译当前这一页的文字，并缓存在本机。不上传整本书。
 import { db } from './db.js';
 
 const CHUNK = 450;
@@ -68,7 +67,6 @@ async function translateFresh(text) {
   }
 }
 
-// 返回 { pairs: [{en, zh}], chinese: bool }。chinese 表示这一页本身就是中文。
 export async function translateVisible(text, alive = () => true) {
   const paras = paragraphsOf(text);
   if (!paras.length) return { pairs: [], chinese: false };
