@@ -13,3 +13,11 @@ android/app/src/main/assets/capacitor.plugins.json
 android/app/src/main/assets/capacitor.config.json
 
 test-results/
+android/app/src/main/assets/vosk-model-cn/
+agent-session.jsonl
+build-activity.log
+usage.json
+craft.json
+tools/render-out/
+sichao-server/data/
+miniprogra/
