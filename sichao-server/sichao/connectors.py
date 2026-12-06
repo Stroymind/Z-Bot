@@ -1,11 +1,3 @@
-"""Zone 真实应用连接器引擎（纯 BYOK 无状态：用户令牌仅由请求透传，绝不落盘）。
-
-支持真实官方 API 验证与工具调用：
-- 开发协作：GitHub / Linear
-- 办公与任务：Notion / Todoist / Trello / Airtable
-- 消息与邮件：Slack / 飞书 / 钉钉 / Telegram / Discord / Resend
-- 通用 OAuth 网关：Composio / Zapier / 任意 Streamable HTTP MCP
-"""
 from __future__ import annotations
 
 import json

@@ -1,4 +1,3 @@
-"""思潮 SICHΑO V2.0 — 模块化单体 FastAPI 服务。"""
 from __future__ import annotations
 
 import asyncio
@@ -19,6 +18,9 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Stre
 from pydantic import BaseModel, Field
 
 from .agent import TOOL_REGISTRY, inspect_external_plugin, run_byok_agent_loop, stream_byok_agent_loop
+from .bot_os import BotOSEngine, create_bot_os_router
+from .bot_runtime import BotRuntime, create_bot_runtime_router
+from .computer_use import capture_screenshot_b64, get_lan_ip, get_screen_size, run_computer_use_loop
 from .connectors import verify_connector
 from .db import Database
 from .discovery import build_coverage_map, cluster_unassigned_documents, content_hash, seed_default_sources
@@ -115,6 +117,39 @@ class AuthLoginReq(BaseModel):
     device_name: str = ""
 
 
+class EmailSendCodeReq(BaseModel):
+    email: str = Field(..., min_length=3, max_length=120)
+
+
+class EmailVerifyCodeReq(BaseModel):
+    email: str = Field(..., min_length=3, max_length=120)
+    code: str = Field(..., min_length=4, max_length=12)
+    device_name: str = ""
+
+
+class CompanionRegisterReq(BaseModel):
+    server_id: str = Field(..., min_length=3, max_length=64)
+    server_secret: str = Field(..., min_length=8, max_length=128)
+    server_name: str = "Zbot Server"
+    owner_email: str = ""
+    pair_code: str = ""
+    models: list[dict[str, Any]] = Field(default_factory=list)
+    lan_url: str = ""
+
+
+class CompanionPairReq(BaseModel):
+    pair_code: str = ""
+    server_id: str = ""
+
+
+class CompanionReplyReq(BaseModel):
+    server_id: str = Field(..., min_length=3, max_length=64)
+    server_secret: str = Field(..., min_length=8, max_length=128)
+    job_id: str = Field(..., min_length=3, max_length=64)
+    ok: bool = True
+    reply: dict[str, Any] = Field(default_factory=dict)
+
+
 class SyncExchangeReq(BaseModel):
     bots: list[dict[str, Any]] = Field(default_factory=list)
     groups: list[dict[str, Any]] = Field(default_factory=list)
@@ -129,8 +164,9 @@ class SyncExchangeReq(BaseModel):
 
 
 _WEB_ALLOWED_FILES = {
-    "index.html", "app.css", "app.js", "db.js", "engines.js", "formats.js",
-    "book-finder.js", "phone-use.js", "agent-surface.js", "agent-runtime.js",
+    "index.html", "app.css", "app.js", "i18n.js", "db.js", "engines.js", "formats.js",
+    "book-finder.js", "phone-use.js", "agent-surface.js", "agent-runtime.js", "task-engine.js",
+    "runtime-client.js", "device-runtime.js", "accounts.js", "ai-accounts-ui.js", "app-config.js",
     "bots.js", "connectors.js", "memory.js", "sync.js", "importer.js",
     "settings.js", "bilingual.js", "epub-repair.js", "knowledge.js",
     "ai.js", "workspace.js", "stacks.js", "cosmos.js", "command.js",
@@ -284,9 +320,18 @@ def _seed_initial_event_if_empty(db: Database) -> None:
     )
 
 
-def create_app(db_path: str | None = None, enable_scheduler: bool = True) -> FastAPI:
+def create_app(
+    db_path: str | None = None,
+    enable_scheduler: bool = True,
+    profile: str | None = None,
+    workspace_root: str | None = None,
+) -> FastAPI:
+    # "cloud" (default): public relay/sync server, no host-control or task-execution routes.
+    # "host": desktop companion on the user's own machine; adds /v1 task runtime and
+    # computer-use / credentials / browser-use, all behind device pairing.
+    profile = (profile or os.getenv("ZBOT_PROFILE") or "cloud").strip().lower()
+    host_profile = profile == "host"
     db = Database(db_path or os.getenv("SICHAO_DB_PATH", "data/sichao.db"))
-    # 纯 BYOK 模式：服务端绝不消耗平台自身 Token，所有 AI 推理均由用户自有 API Key 承担
     gateway = ModelGateway(api_key="")
     runtime = AgentRuntime(db, gateway)
     seed_default_sources(db)
@@ -322,9 +367,22 @@ def create_app(db_path: str | None = None, enable_scheduler: bool = True) -> Fas
     app.state.db = db
     app.state.runtime = runtime
     app.state.gateway = gateway
+    # Task workspace: a dedicated folder, never the server's own source tree
+    # (tasks may write there without approval).
+    _ws = Path(workspace_root or os.getenv("ZBOT_WORKSPACE_ROOT") or (Path.home() / "ZbotWorkspace"))
+    bot_os = BotOSEngine(db=db, workspace_root=_ws)
+    app.state.bot_os = bot_os
+    bot_runtime = BotRuntime(bot_os)
+    app.state.bot_runtime = bot_runtime
+    app.state.profile = profile
+    if host_profile:
+        app.include_router(create_bot_os_router(bot_os))
+        app.include_router(create_bot_runtime_router(bot_runtime))
+        _workers = int(os.getenv("ZBOT_TASK_WORKERS", "0") or 0)
+        if _workers > 0:
+            bot_runtime.start_workers(_workers)
 
     def _serialize_event(ev_row: dict[str, Any], evidence_rows: list[dict[str, Any]], judgment_row: dict[str, Any] | None) -> dict[str, Any]:
-        """严格执行初判前信息隔离：未提交初判前，服务端物理不返回 AI 判断、专家观点与反例。"""
         unlocked = judgment_row is not None
         payload: dict[str, Any] = {
             "event_id": ev_row["event_id"],
@@ -440,7 +498,144 @@ def create_app(db_path: str | None = None, enable_scheduler: bool = True) -> Fas
             "devices_count": st["devices_count"],
             "revision": st["revision"],
             "updated_at": st["updated_at"],
+            "servers": db.list_companion_servers_for_email(user["account"]),
         }
+
+    @app.post("/api/auth/email/send-code")
+    def auth_email_send_code(req: EmailSendCodeReq) -> dict[str, Any]:
+        email = req.email.strip().lower()
+        if "@" not in email or len(email) < 5 or any(ch.isspace() for ch in email):
+            raise HTTPException(status_code=400, detail="Invalid email address")
+        code = db.create_email_otp(email)
+        smtp_host = (os.environ.get("ZBOT_SMTP_HOST") or "").strip()
+        delivered_via = "instant"
+        if smtp_host:
+            try:
+                import smtplib
+                from email.message import EmailMessage
+
+                msg = EmailMessage()
+                msg["Subject"] = f"Zbot verification code: {code}"
+                msg["From"] = os.environ.get("ZBOT_SMTP_FROM") or f"noreply@{smtp_host}"
+                msg["To"] = email
+                msg.set_content(f"Your Zbot verification code is {code}. It expires in 10 minutes.")
+                port = int(os.environ.get("ZBOT_SMTP_PORT") or "587")
+                with smtplib.SMTP(smtp_host, port, timeout=10) as client:
+                    client.starttls()
+                    user_env = os.environ.get("ZBOT_SMTP_USER") or ""
+                    pass_env = os.environ.get("ZBOT_SMTP_PASS") or ""
+                    if user_env:
+                        client.login(user_env, pass_env)
+                    client.send_message(msg)
+                delivered_via = "smtp"
+            except Exception:
+                delivered_via = "instant"
+        out: dict[str, Any] = {"ok": True, "email": email, "delivery": delivered_via, "expires_in": 600}
+        if delivered_via == "instant":
+            out["code_hint"] = code
+        return out
+
+    @app.post("/api/auth/email/verify-code")
+    def auth_email_verify_code(req: EmailVerifyCodeReq) -> dict[str, Any]:
+        res = db.verify_email_otp_and_login(req.email, req.code, req.device_name)
+        if not res:
+            raise HTTPException(status_code=401, detail="Invalid or expired verification code")
+        return {"ok": True, **res}
+
+    @app.post("/api/companion/register")
+    def companion_register(req: CompanionRegisterReq) -> dict[str, Any]:
+        try:
+            srv = db.upsert_companion_server(
+                server_id=req.server_id,
+                server_secret=req.server_secret,
+                server_name=req.server_name,
+                owner_email=req.owner_email,
+                pair_code=req.pair_code,
+                models=req.models,
+                lan_url=req.lan_url,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=403, detail=str(exc))
+        return {"ok": True, "server": srv}
+
+    @app.get("/api/companion/list")
+    def companion_list(request: Request) -> dict[str, Any]:
+        user = _require_auth_user(request)
+        return {"ok": True, "servers": db.list_companion_servers_for_email(user["account"])}
+
+    @app.post("/api/companion/pair")
+    def companion_pair(req: CompanionPairReq, request: Request) -> dict[str, Any]:
+        owner_email = ""
+        tok = _extract_auth_token(request)
+        if tok:
+            u = db.get_session_user(tok)
+            if u:
+                owner_email = u["account"]
+        srv = db.pair_companion_server(pair_code=req.pair_code, server_id=req.server_id, owner_email=owner_email)
+        if not srv:
+            raise HTTPException(status_code=404, detail="Companion server not found or code expired")
+        return {"ok": True, "server": srv}
+
+    @app.get("/api/companion/poll")
+    def companion_poll(server_id: str, request: Request) -> dict[str, Any]:
+        secret = (request.headers.get("x-server-secret") or "").strip()
+        try:
+            jobs = db.poll_companion_jobs(server_id=server_id, server_secret=secret)
+        except ValueError:
+            raise HTTPException(status_code=401, detail="Unauthorized companion server")
+        return {"ok": True, "jobs": jobs}
+
+    @app.post("/api/companion/reply")
+    def companion_reply(req: CompanionReplyReq) -> dict[str, Any]:
+        try:
+            done = db.complete_companion_job(
+                server_id=req.server_id,
+                server_secret=req.server_secret,
+                job_id=req.job_id,
+                ok=req.ok,
+                reply=req.reply,
+            )
+        except ValueError:
+            raise HTTPException(status_code=401, detail="Unauthorized companion server")
+        return {"ok": done}
+
+    def _require_companion_client(request: Request) -> dict[str, Any]:
+        auth = (request.headers.get("authorization") or "").strip()
+        tok = auth[7:].strip() if auth.lower().startswith("bearer ") else auth
+        srv = db.get_companion_server_by_client_token(tok)
+        if not srv:
+            raise HTTPException(status_code=401, detail="Invalid companion server token")
+        return srv
+
+    @app.get("/api/companion/v1/models")
+    def companion_v1_models(request: Request) -> dict[str, Any]:
+        srv = _require_companion_client(request)
+        return {
+            "object": "list",
+            "online": srv["online"],
+            "server_name": srv["server_name"],
+            "data": [{"object": "model", **m} for m in srv["models"]],
+        }
+
+    @app.post("/api/companion/v1/chat/completions")
+    async def companion_v1_chat(request: Request) -> dict[str, Any]:
+        srv = _require_companion_client(request)
+        if not srv["online"]:
+            raise HTTPException(status_code=503, detail="Companion server is offline. Start Zbot Server on your computer.")
+        body = await request.json()
+        bot_id = str(request.headers.get("x-zbot-bot-id") or (body or {}).get("zbot_bot_id") or "")
+        model = str((body or {}).get("model") or "")
+        jid = db.enqueue_companion_job(srv["server_id"], bot_id=bot_id, model=model, payload=body or {})
+        deadline = time.time() + 240.0
+        while time.time() < deadline:
+            cur = db.get_companion_job(jid)
+            if cur and cur["status"] in ("completed", "failed"):
+                if cur["status"] == "failed":
+                    msg = (cur["reply"].get("error") or {}).get("message") if isinstance(cur["reply"], dict) else "Server execution failed"
+                    raise HTTPException(status_code=502, detail=str(msg or "Server execution failed"))
+                return cur["reply"]
+            await asyncio.sleep(0.25)
+        raise HTTPException(status_code=504, detail="Companion server timed out")
 
     @app.post("/api/sync/exchange")
     def sync_exchange(req: SyncExchangeReq, request: Request) -> dict[str, Any]:
@@ -490,7 +685,6 @@ def create_app(db_path: str | None = None, enable_scheduler: bool = True) -> Fas
 
     @app.post("/api/share/create")
     def share_create(req: ShareDeckReq, request: Request) -> dict[str, Any]:
-        """生成公开可阅读的卡片堆/文章分享页（微信/QQ 点开即像公众号文章一样直接阅读）。"""
         sid = secrets.token_urlsafe(6).replace("-", "").replace("_", "")[:8]
         slim_items = []
         for it in req.items[:24]:
@@ -518,18 +712,75 @@ def create_app(db_path: str | None = None, enable_scheduler: bool = True) -> Fas
 
     @app.post("/api/connectors/verify")
     async def connectors_verify(req: ConnectorVerifyReq) -> dict[str, Any]:
-        """真实校验第三方应用授权令牌/Webhook（纯无状态，绝不落盘保存用户凭据）。"""
         return await verify_connector(req.connector_id, token=req.token, extra=req.extra)
 
+    from urllib.parse import urlencode as _oauth_urlencode
+    from .oauth_connectors import (
+        build_oauth_authorize_url,
+        exchange_oauth_code,
+        list_oauth_providers,
+        poll_github_device_flow,
+        start_github_device_flow,
+    )
+
+    @app.get("/api/oauth/providers")
+    def oauth_providers() -> dict[str, Any]:
+        return {"ok": True, "providers": list_oauth_providers()}
+
+    @app.post("/api/oauth/start")
+    async def oauth_start(req: Request) -> dict[str, Any]:
+        body = await req.json()
+        cid = str((body or {}).get("connector_id") or "").strip().lower()
+        base = str(req.base_url).rstrip("/")
+        return build_oauth_authorize_url(cid, callback_base=base)
+
+    @app.get("/api/oauth/callback")
+    async def oauth_callback(code: str = "", state: str = "", error: str = "") -> HTMLResponse:
+        if error or not code:
+            return HTMLResponse(f"<h3>授权已取消或失败：{html.escape(error or 'missing code')}</h3><p>可关闭此页面返回 Zbot。</p>", status_code=400)
+        ex = await exchange_oauth_code(code=code, state=state)
+        if not ex.get("ok"):
+            return HTMLResponse(f"<h3>授权校验失败：{html.escape(str(ex.get('error')))}</h3><p>可关闭此页面返回 Zbot。</p>", status_code=400)
+        cid = str(ex["connectorId"])
+        tok = str(ex["token"])
+        ver = await verify_connector(cid, token=tok)
+        account = str(ver.get("account") or "已授权")
+        qs = _oauth_urlencode({"connector": cid, "token": tok, "account": account})
+        deep = f"{ex.get('clientReturn') or 'zone://oauth/callback'}?{qs}"
+        return HTMLResponse(
+            f"<!doctype html><html><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+            f"<body style='font-family:system-ui;text-align:center;padding:48px 24px'>"
+            f"<h2>已授权连接 {html.escape(cid.upper())}</h2><p>{html.escape(account)}</p>"
+            f"<a href='{html.escape(deep, quote=True)}' style='display:inline-block;padding:12px 24px;border-radius:999px;background:#111;color:#fff;text-decoration:none;font-weight:600'>返回 Zbot</a>"
+            f"<script>location.href={json.dumps(deep)};</script></body></html>"
+        )
+
+    @app.post("/api/oauth/device/start")
+    async def oauth_device_start(req: Request) -> dict[str, Any]:
+        body = await req.json() if req else {}
+        return await start_github_device_flow(client_id=str((body or {}).get("client_id") or ""))
+
+    @app.post("/api/oauth/device/poll")
+    async def oauth_device_poll(req: Request) -> dict[str, Any]:
+        body = await req.json()
+        res = await poll_github_device_flow(
+            device_code=str((body or {}).get("device_code") or ""),
+            client_id=str((body or {}).get("client_id") or ""),
+        )
+        if res.get("status") == "authorized" and res.get("token"):
+            ver = await verify_connector("github", token=res["token"])
+            res["account"] = ver.get("account") or "GitHub"
+            res["tools"] = ver.get("tools") or []
+        return res
+
+    @app.post("/api/ai/chat")
     @app.post("/api/byok/chat")
     async def byok_chat(req: ByokChatReq, request: Request) -> dict[str, Any]:
-        """无状态 BYOK 聊天中转（仅用于解决移动端 CORS / 跨境网络可达性，0 平台额度、不落盘 Key）。"""
         user_gw = ModelGateway.from_user_headers(request.headers)
         return await user_gw.complete_detailed(req.messages, temperature=req.temperature)
 
     @app.post("/api/kb/sync")
     def kb_sync(req: KbSyncReq, request: Request) -> dict[str, Any]:
-        """独立长久云端知识库双向同步（完全独立于阅读器/星海插件，按用户同步码隔离）。"""
         sh = _space_hash(request)
         merged = db.sync_kb_items(sh, req.items)
         active = [x for x in merged if not x.get("deleted")]
@@ -543,7 +794,6 @@ def create_app(db_path: str | None = None, enable_scheduler: bool = True) -> Fas
 
     @app.post("/api/agent/run")
     async def agent_run(req: AgentRunReq, request: Request) -> dict[str, Any]:
-        """Zbot 手机端 Bot 多步联网工具调用引擎（纯 BYOK：原生 Function Calling 优先 + 自动回退）。"""
         user_gw = ModelGateway.from_user_headers(request.headers)
         return await run_byok_agent_loop(
             user_gw,
@@ -557,7 +807,6 @@ def create_app(db_path: str | None = None, enable_scheduler: bool = True) -> Fas
 
     @app.post("/api/agent/stream")
     async def agent_stream(req: AgentRunReq, request: Request) -> StreamingResponse:
-        """Zbot OpenBot 级真实 SSE 流式 Agent 引擎（实时推送 step_start / step / delta / done）。"""
         user_gw = ModelGateway.from_user_headers(request.headers)
 
         async def _event_gen():
@@ -584,12 +833,10 @@ def create_app(db_path: str | None = None, enable_scheduler: bool = True) -> Fas
 
     @app.post("/api/mcp/inspect")
     async def mcp_inspect(req: McpInspectReq) -> dict[str, Any]:
-        """真实探测外部远程 HTTP MCP 服务（JSON-RPC 2.0 tools/list）或 SKILL.md 技能文件。"""
         return await inspect_external_plugin(req.url, token=req.token)
 
     @app.post("/api/byok/balance")
     async def byok_balance(request: Request) -> dict[str, Any]:
-        """纯 BYOK 实时查询用户自有 API 服务商余额（绝不存 Key、绝不耗平台额度）。"""
         user_gw = ModelGateway.from_user_headers(request.headers)
         return await user_gw.check_balance()
 
@@ -655,7 +902,7 @@ def create_app(db_path: str | None = None, enable_scheduler: bool = True) -> Fas
                 {"role": "user", "content": f"事件：{ev['title']}\n摘要：{ev['summary']}\n侦察方向：{req.query}"},
             ]
         )
-        reply = ans or f"关于「{req.query}」的零 Token 侦察提示：请核查是否存在独立第三方复现、真实部署成本与 30 天后的采用数据（在 Zone 中填入你自己的 AI API Key 即可用自有额度启用深度侦察）。"
+        reply = ans or f"关于「{req.query}」的侦察提示：请核查是否存在独立第三方复现、真实部署成本与 30 天后的采用数据（连接你的订阅账号或电脑端服务即可启用深度侦察）。"
         return {"event_id": event_id, "query": req.query, "result": reply, "byok_used": user_gw.configured}
 
     @app.post("/api/events/{event_id}/judge")
@@ -682,7 +929,6 @@ def create_app(db_path: str | None = None, enable_scheduler: bool = True) -> Fas
                 """,
                 (jid, event_id, verdict, req.confidence, req.rationale.strip(), req.key_variable.strip(), now, json.dumps(evi, ensure_ascii=False)),
             )
-            # 自动建立 Hypothesis Ledger 假设账本与 D+7 / D+30 / D+90 复核节点
             hid = f"hyp-{uuid.uuid4().hex[:10]}"
             conn.execute(
                 """
@@ -827,6 +1073,121 @@ def create_app(db_path: str | None = None, enable_scheduler: bool = True) -> Fas
     @app.post("/api/agent/resume")
     def resume_runtime() -> dict[str, Any]:
         return {"paused": runtime.set_paused(False)}
+
+    if host_profile:
+        # Host-control routes act on THIS machine (screen, input, shell, browser,
+        # stored credentials). They exist only in the desktop host profile and
+        # always require a paired device token.
+        from fastapi import APIRouter, Depends
+
+        def _require_device(request: Request) -> None:
+            auth = (request.headers.get("authorization") or "").strip()
+            tok = auth[7:].strip() if auth.lower().startswith("bearer ") else (request.headers.get("x-device-token") or "").strip()
+            if not bot_os.verify_device_token(tok):
+                raise HTTPException(status_code=401, detail="Device not paired")
+
+        host_router = APIRouter(dependencies=[Depends(_require_device)])
+
+        @host_router.get("/api/computer-use/status")
+        def computer_use_status() -> dict[str, Any]:
+            w, h = get_screen_size()
+            return {"ok": True, "lanIp": get_lan_ip(), "screen": {"w": w, "h": h}}
+
+        @host_router.get("/api/computer-use/screenshot")
+        def computer_use_screenshot() -> dict[str, Any]:
+            return capture_screenshot_b64()
+
+        @host_router.post("/api/computer-use/run")
+        async def computer_use_run(req: Request) -> dict[str, Any]:
+            body = await req.json()
+            goal = str((body or {}).get("goal") or "").strip()
+            if not goal:
+                raise HTTPException(status_code=400, detail="goal is required")
+            return await run_computer_use_loop(
+                goal,
+                api_key=req.headers.get("X-User-Api-Key", ""),
+                base_url=req.headers.get("X-User-Base-Url", ""),
+                model=req.headers.get("X-User-Model", ""),
+            )
+
+        import pathlib
+        from .browser_use import BrowserSessionManager
+        from .credentials_vault import ScopedCredentialVault
+
+        _vault_dir = pathlib.Path(os.getenv("ZONE_VAULT_DIR") or (pathlib.Path.home() / ".zone-bot-os"))
+        cred_vault = ScopedCredentialVault(_vault_dir / "credentials.sqlite3")
+        browser_mgr = BrowserSessionManager(vault=cred_vault)
+
+        def _resolve_model_secret(ref: str, bot_id: str) -> str | None:
+            # Per-Bot scoping is enforced by the vault (bot_ids + "model" scope).
+            try:
+                return cred_vault.resolve_handle(ref, bot_id=bot_id, scope="model")["secret"] or None
+            except PermissionError:
+                return None
+
+        bot_runtime.secret_resolver = _resolve_model_secret
+
+        @host_router.get("/api/credentials/list")
+        def credentials_list(bot_id: str | None = None) -> dict[str, Any]:
+            return {"ok": True, "items": cred_vault.list_metadata(bot_id=bot_id)}
+
+        @host_router.post("/api/credentials/save")
+        async def credentials_save(req: Request) -> dict[str, Any]:
+            body = await req.json()
+            try:
+                item = cred_vault.save_secret(
+                    name=str((body or {}).get("name") or ""),
+                    secret=str((body or {}).get("secret") or ""),
+                    kind=str((body or {}).get("kind") or "secret"),
+                    site=str((body or {}).get("site") or ""),
+                    username=str((body or {}).get("username") or ""),
+                    label=str((body or {}).get("label") or ""),
+                    bot_ids=(body or {}).get("botIds"),
+                    scopes=(body or {}).get("scopes"),
+                )
+                return {"ok": True, "item": item}
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc))
+
+        @host_router.delete("/api/credentials/{name}")
+        def credentials_delete(name: str) -> dict[str, Any]:
+            return {"ok": True, "deleted": cred_vault.delete_secret(name)}
+
+        @host_router.post("/api/credentials/redact-check")
+        async def credentials_redact_check(req: Request) -> dict[str, Any]:
+            body = await req.json()
+            return {"ok": True, "text": cred_vault.redactor.redact(str((body or {}).get("text") or ""))}
+
+        @host_router.post("/api/browser-use/open")
+        async def browser_use_open(req: Request) -> dict[str, Any]:
+            body = await req.json()
+            return await browser_mgr.open_url(
+                str((body or {}).get("url") or ""),
+                tab_id=(body or {}).get("tab"),
+                new_tab=bool((body or {}).get("newTab")),
+                bot_id=str((body or {}).get("botId") or "*"),
+                auth_handle=str((body or {}).get("authHandle") or ""),
+            )
+
+        @host_router.get("/api/browser-use/snapshot")
+        def browser_use_snapshot(tab: str | None = None, max_chars: int = 8000) -> dict[str, Any]:
+            return browser_mgr.snapshot(tab_id=tab, max_chars=max_chars)
+
+        @host_router.post("/api/browser-use/click")
+        async def browser_use_click(req: Request) -> dict[str, Any]:
+            body = await req.json()
+            return await browser_mgr.click_ref(str((body or {}).get("ref") or ""), tab_id=(body or {}).get("tab"))
+
+        @host_router.get("/api/browser-use/tabs")
+        def browser_use_tabs() -> dict[str, Any]:
+            return {"ok": True, "tabs": browser_mgr.list_tabs()}
+
+        @host_router.post("/api/browser-use/close")
+        async def browser_use_close(req: Request) -> dict[str, Any]:
+            body = await req.json()
+            return {"ok": True, "closed": browser_mgr.close_tab(tab_id=(body or {}).get("tab"))}
+
+        app.include_router(host_router)
 
     return app
 

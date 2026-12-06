@@ -211,7 +211,7 @@ Historical sample evidence in the old branch: 65 EPUB spine entries, 217,701 non
 
 ## 10. Local handoff locations and startup prompt
 
-Outer workspace: `C:/Users/cao17/Documents/Codex/2026-11-06/https-github-com-stroymind-my-reader`.
+Outer workspace: `<workspace-root>`.
 
 - Current Zone worktree: `outputs/Zone/`.
 - Preserved older reader checkout: `outputs/My-reader/`.

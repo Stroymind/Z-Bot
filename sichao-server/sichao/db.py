@@ -1,4 +1,3 @@
-"""思潮 V2.0 持久化数据库层（SQLite WAL，表结构兼容 PostgreSQL）。"""
 from __future__ import annotations
 
 import hashlib
@@ -227,6 +226,44 @@ class Database:
                     updated_at REAL NOT NULL,
                     FOREIGN KEY(user_id) REFERENCES users(user_id) ON DELETE CASCADE
                 );
+
+                CREATE TABLE IF NOT EXISTS email_otp_codes (
+                    email TEXT PRIMARY KEY,
+                    code_hash TEXT NOT NULL,
+                    expires_at REAL NOT NULL,
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    created_at REAL NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS companion_servers (
+                    server_id TEXT PRIMARY KEY,
+                    owner_email TEXT NOT NULL DEFAULT '',
+                    server_name TEXT NOT NULL DEFAULT 'Zbot Server',
+                    pair_code TEXT NOT NULL DEFAULT '',
+                    server_secret TEXT NOT NULL,
+                    client_token TEXT NOT NULL,
+                    models_json TEXT NOT NULL DEFAULT '[]',
+                    lan_url TEXT NOT NULL DEFAULT '',
+                    last_seen_at REAL NOT NULL,
+                    created_at REAL NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_comp_srv_email ON companion_servers(owner_email);
+                CREATE INDEX IF NOT EXISTS idx_comp_srv_pair ON companion_servers(pair_code);
+
+                CREATE TABLE IF NOT EXISTS companion_jobs (
+                    job_id TEXT PRIMARY KEY,
+                    server_id TEXT NOT NULL,
+                    bot_id TEXT NOT NULL DEFAULT '',
+                    model TEXT NOT NULL DEFAULT '',
+                    payload_json TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    reply_json TEXT NOT NULL DEFAULT '{}',
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_comp_jobs_srv ON companion_jobs(server_id, status, created_at ASC);
                 """
             )
 
@@ -391,7 +428,6 @@ class Database:
                     )
 
     def sync_kb_items(self, space_hash: str, incoming: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """长久云端知识库双向合并同步（按 updated_at 保留最新状态，支持删除墓碑）。"""
         now = time.time()
         with self.connect() as conn:
             for raw in incoming[:400]:
@@ -584,7 +620,6 @@ class Database:
                     if mk not in seen:
                         seen[mk] = m
                     else:
-                        # 保留较新更新状态（如确认卡片 resolved 或 inCosmos 标记）
                         prev = seen[mk]
                         if m.get("inCosmos") and not prev.get("inCosmos"):
                             seen[mk] = {**prev, "inCosmos": True}
@@ -817,3 +852,233 @@ class Database:
             "updated_at": now,
             "devices_count": int(cnt or 1),
         }
+
+    def create_email_otp(self, email: str, ttl_sec: int = 600) -> str:
+        acct = email.strip().lower()
+        code = f"{secrets.randbelow(900000) + 100000:06d}"
+        now = time.time()
+        code_hash = hashlib.sha256(f"zbot-otp:{acct}:{code}".encode("utf-8")).hexdigest()
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO email_otp_codes(email, code_hash, expires_at, attempts, created_at)
+                VALUES(?, ?, ?, 0, ?)
+                ON CONFLICT(email) DO UPDATE SET
+                    code_hash = excluded.code_hash,
+                    expires_at = excluded.expires_at,
+                    attempts = 0,
+                    created_at = excluded.created_at
+                """,
+                (acct, code_hash, now + ttl_sec, now),
+            )
+        return code
+
+    def verify_email_otp_and_login(self, email: str, code: str, device_name: str = "") -> dict[str, Any] | None:
+        acct = email.strip().lower()
+        clean_code = "".join(ch for ch in str(code or "") if ch.isdigit())
+        if len(clean_code) != 6:
+            return None
+        now = time.time()
+        expected = hashlib.sha256(f"zbot-otp:{acct}:{clean_code}".encode("utf-8")).hexdigest()
+        with self.connect() as conn:
+            otp_row = conn.execute("SELECT * FROM email_otp_codes WHERE email = ?", (acct,)).fetchone()
+            if not otp_row:
+                return None
+            if float(otp_row["expires_at"]) < now or int(otp_row["attempts"]) >= 6:
+                conn.execute("DELETE FROM email_otp_codes WHERE email = ?", (acct,))
+                return None
+            if not secrets.compare_digest(expected, otp_row["code_hash"]):
+                conn.execute("UPDATE email_otp_codes SET attempts = attempts + 1 WHERE email = ?", (acct,))
+                return None
+            conn.execute("DELETE FROM email_otp_codes WHERE email = ?", (acct,))
+
+            row = conn.execute("SELECT * FROM users WHERE account = ?", (acct,)).fetchone()
+            if not row:
+                user_id = f"u-{uuid.uuid4().hex[:12]}"
+                salt = secrets.token_hex(16)
+                pw_hash = self._hash_password(secrets.token_urlsafe(24), salt)
+                dname = (acct.split("@")[0] if "@" in acct else acct)[:32]
+                conn.execute(
+                    """
+                    INSERT INTO users(user_id, account, display_name, password_hash, salt, created_at, updated_at)
+                    VALUES(?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (user_id, acct, dname, pw_hash, salt, now, now),
+                )
+                conn.execute(
+                    "INSERT INTO user_sync_state(user_id, state_json, revision, updated_at) VALUES(?, '{}', 0, ?)",
+                    (user_id, now),
+                )
+                row = conn.execute("SELECT * FROM users WHERE user_id = ?", (user_id,)).fetchone()
+
+            token = secrets.token_urlsafe(32)
+            conn.execute(
+                """
+                INSERT INTO user_sessions(token, user_id, device_name, created_at, last_seen_at)
+                VALUES(?, ?, ?, ?, ?)
+                """,
+                (token, row["user_id"], device_name[:64], now, now),
+            )
+            st = conn.execute("SELECT revision FROM user_sync_state WHERE user_id = ?", (row["user_id"],)).fetchone()
+            cnt = conn.execute("SELECT COUNT(*) AS c FROM user_sessions WHERE user_id = ?", (row["user_id"],)).fetchone()["c"]
+        return {
+            "token": token,
+            "user": {"user_id": row["user_id"], "account": row["account"], "display_name": row["display_name"]},
+            "revision": int(st["revision"]) if st else 0,
+            "devices_count": int(cnt or 1),
+            "servers": self.list_companion_servers_for_email(acct),
+        }
+
+    def upsert_companion_server(
+        self,
+        server_id: str,
+        server_secret: str,
+        server_name: str = "Zbot Server",
+        owner_email: str = "",
+        pair_code: str = "",
+        models: list[dict[str, Any]] | None = None,
+        lan_url: str = "",
+    ) -> dict[str, Any]:
+        sid = server_id.strip()[:64]
+        now = time.time()
+        email_clean = owner_email.strip().lower()[:80]
+        code_clean = "".join(ch for ch in str(pair_code or "") if ch.isalnum()).upper()[:12]
+        models_str = json.dumps(models or [], ensure_ascii=False)
+        with self.connect() as conn:
+            existing = conn.execute("SELECT * FROM companion_servers WHERE server_id = ?", (sid,)).fetchone()
+            if existing and not secrets.compare_digest(existing["server_secret"], server_secret):
+                raise ValueError("SERVER_SECRET_MISMATCH")
+            client_token = existing["client_token"] if existing else f"zsrv_{secrets.token_urlsafe(24)}"
+            conn.execute(
+                """
+                INSERT INTO companion_servers(
+                    server_id, owner_email, server_name, pair_code, server_secret,
+                    client_token, models_json, lan_url, last_seen_at, created_at
+                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(server_id) DO UPDATE SET
+                    owner_email = CASE WHEN excluded.owner_email != '' THEN excluded.owner_email ELSE companion_servers.owner_email END,
+                    server_name = excluded.server_name,
+                    pair_code = CASE WHEN excluded.pair_code != '' THEN excluded.pair_code ELSE companion_servers.pair_code END,
+                    models_json = excluded.models_json,
+                    lan_url = excluded.lan_url,
+                    last_seen_at = excluded.last_seen_at
+                """,
+                (sid, email_clean, server_name[:64], code_clean, server_secret, client_token, models_str, lan_url[:200], now, now),
+            )
+            row = conn.execute("SELECT * FROM companion_servers WHERE server_id = ?", (sid,)).fetchone()
+        return self._serialize_companion_server(dict(row), include_token=True)
+
+    def _serialize_companion_server(self, row: dict[str, Any], include_token: bool = False) -> dict[str, Any]:
+        try:
+            models = json.loads(row.get("models_json") or "[]")
+        except Exception:
+            models = []
+        online = (time.time() - float(row.get("last_seen_at") or 0)) < 45.0
+        out: dict[str, Any] = {
+            "server_id": row["server_id"],
+            "server_name": row["server_name"],
+            "owner_email": row.get("owner_email") or "",
+            "models": models if isinstance(models, list) else [],
+            "lan_url": row.get("lan_url") or "",
+            "online": online,
+            "last_seen_at": float(row.get("last_seen_at") or 0),
+        }
+        if include_token:
+            out["client_token"] = row["client_token"]
+        return out
+
+    def list_companion_servers_for_email(self, email: str) -> list[dict[str, Any]]:
+        acct = (email or "").strip().lower()
+        if not acct:
+            return []
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM companion_servers WHERE owner_email = ? ORDER BY last_seen_at DESC LIMIT 8",
+                (acct,),
+            ).fetchall()
+        return [self._serialize_companion_server(dict(r), include_token=True) for r in rows]
+
+    def pair_companion_server(self, pair_code: str = "", server_id: str = "", owner_email: str = "") -> dict[str, Any] | None:
+        code_clean = "".join(ch for ch in str(pair_code or "") if ch.isalnum()).upper()
+        sid = (server_id or "").strip()
+        acct = (owner_email or "").strip().lower()
+        with self.connect() as conn:
+            row = None
+            if code_clean:
+                row = conn.execute(
+                    "SELECT * FROM companion_servers WHERE pair_code = ? ORDER BY last_seen_at DESC LIMIT 1",
+                    (code_clean,),
+                ).fetchone()
+            elif sid and acct:
+                row = conn.execute(
+                    "SELECT * FROM companion_servers WHERE server_id = ? AND owner_email = ?",
+                    (sid, acct),
+                ).fetchone()
+        if not row:
+            return None
+        return self._serialize_companion_server(dict(row), include_token=True)
+
+    def get_companion_server_by_client_token(self, token: str) -> dict[str, Any] | None:
+        tok = (token or "").strip()
+        if not tok:
+            return None
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM companion_servers WHERE client_token = ?", (tok,)).fetchone()
+        return self._serialize_companion_server(dict(row), include_token=True) if row else None
+
+    def enqueue_companion_job(self, server_id: str, bot_id: str, model: str, payload: dict[str, Any]) -> str:
+        jid = f"cjob_{uuid.uuid4().hex[:14]}"
+        now = time.time()
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO companion_jobs(job_id, server_id, bot_id, model, payload_json, status, reply_json, created_at, updated_at)
+                VALUES(?, ?, ?, ?, ?, 'pending', '{}', ?, ?)
+                """,
+                (jid, server_id, (bot_id or "")[:64], (model or "")[:80], json.dumps(payload, ensure_ascii=False), now, now),
+            )
+        return jid
+
+    def poll_companion_jobs(self, server_id: str, server_secret: str, limit: int = 4) -> list[dict[str, Any]]:
+        now = time.time()
+        with self.connect() as conn:
+            srv = conn.execute("SELECT server_secret FROM companion_servers WHERE server_id = ?", (server_id,)).fetchone()
+            if not srv or not secrets.compare_digest(srv["server_secret"], server_secret):
+                raise ValueError("UNAUTHORIZED_SERVER")
+            conn.execute("UPDATE companion_servers SET last_seen_at = ? WHERE server_id = ?", (now, server_id))
+            rows = conn.execute(
+                "SELECT * FROM companion_jobs WHERE server_id = ? AND status = 'pending' ORDER BY created_at ASC LIMIT ?",
+                (server_id, limit),
+            ).fetchall()
+            out = []
+            for r in rows:
+                conn.execute("UPDATE companion_jobs SET status = 'running', updated_at = ? WHERE job_id = ?", (now, r["job_id"]))
+                try:
+                    payload = json.loads(r["payload_json"] or "{}")
+                except Exception:
+                    payload = {}
+                out.append({"job_id": r["job_id"], "bot_id": r["bot_id"], "model": r["model"], "payload": payload})
+        return out
+
+    def complete_companion_job(self, server_id: str, server_secret: str, job_id: str, ok: bool, reply: dict[str, Any]) -> bool:
+        now = time.time()
+        with self.connect() as conn:
+            srv = conn.execute("SELECT server_secret FROM companion_servers WHERE server_id = ?", (server_id,)).fetchone()
+            if not srv or not secrets.compare_digest(srv["server_secret"], server_secret):
+                raise ValueError("UNAUTHORIZED_SERVER")
+            cur = conn.execute(
+                "UPDATE companion_jobs SET status = ?, reply_json = ?, updated_at = ? WHERE job_id = ? AND server_id = ?",
+                ("completed" if ok else "failed", json.dumps(reply, ensure_ascii=False), now, job_id, server_id),
+            )
+            return cur.rowcount > 0
+
+    def get_companion_job(self, job_id: str) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM companion_jobs WHERE job_id = ?", (job_id,)).fetchone()
+        if not row:
+            return None
+        try:
+            reply = json.loads(row["reply_json"] or "{}")
+        except Exception:
+            reply = {}
+        return {"job_id": row["job_id"], "status": row["status"], "reply": reply}

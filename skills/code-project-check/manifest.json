@@ -1,0 +1,27 @@
+{
+  "id": "code-project-check",
+  "version": "0.1.0",
+  "purpose": "验证一个已有项目是否可构建并产生可独立核验的诊断证据与报告",
+  "entrypoint": "workflow.md",
+  "allowedTools": ["read_workspace", "code_check", "create_report"],
+  "inputSchema": {
+    "type": "object",
+    "required": ["workspacePath"],
+    "properties": {
+      "workspacePath": { "type": "string" },
+      "command": { "type": "string" }
+    }
+  },
+  "outputSchema": {
+    "type": "object",
+    "required": ["exitCode", "filesScanned", "reportArtifactId"],
+    "properties": {
+      "exitCode": { "type": "integer" },
+      "filesScanned": { "type": "integer" },
+      "packageManager": { "type": "string" },
+      "reportArtifactId": { "type": "string" }
+    }
+  },
+  "verifier": "build-test-verify",
+  "requiresApproval": false
+}

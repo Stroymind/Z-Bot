@@ -1,4 +1,3 @@
-"""统一 Model Gateway：不绑定单一模型厂商，离线/无密钥时确定性降级，纯 BYOK 透传用户自有 API Key。"""
 from __future__ import annotations
 
 import asyncio
@@ -44,7 +43,6 @@ _RESPONSES_ONLY_RE = re.compile(r"(?:^|/).*codex", re.IGNORECASE)
 
 
 def resolve_chat_endpoint(raw_base: str, model: str = "") -> tuple[str, str]:
-    """智能规范化接口地址，返回 (endpoint_url, protocol['openai'|'openai-responses'|'anthropic'])。"""
     base = re.sub(r"[\s\u200b\u200c\u200d\ufeff]+", "", str(raw_base or "")).rstrip("/")
     if not base:
         base = "https://generativelanguage.googleapis.com/v1beta/openai"
@@ -110,7 +108,6 @@ class ModelGateway:
 
     @classmethod
     def from_user_headers(cls, headers: Any) -> "ModelGateway":
-        """BYOK：仅使用用户请求头透传的自有 API 额度，绝不落盘、绝不消耗平台 Token。"""
         key = (headers.get("x-user-api-key") or "").strip()
         base = (headers.get("x-user-base-url") or "").strip() or "https://api.openai.com/v1"
         model = (headers.get("x-user-model") or "").strip() or "gpt-4o-mini"
@@ -123,7 +120,7 @@ class ModelGateway:
     ) -> dict[str, Any]:
         zero = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
         if not self.configured:
-            return {"ok": False, "status": 400, "error": "尚未提供 API Key", "usage": zero}
+            return {"ok": False, "status": 400, "error": "尚未连接订阅凭证", "usage": zero}
         endpoint, proto = resolve_chat_endpoint(self.base_url, self.model)
         if _is_private_target(endpoint):
             return {"ok": False, "status": 400, "error": "云端中转仅支持公网接口地址；局域网地址请用手机直连", "usage": zero}
@@ -318,10 +315,9 @@ class ModelGateway:
         tools: list[dict[str, Any]] | None = None,
         temperature: float = 0.2,
     ) -> dict[str, Any]:
-        """原生 Function Calling（OpenAI/Gemini/OpenRouter/Grok `tools`/`tool_calls` 与 Anthropic `tools`/`tool_use`）。"""
         zero = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
         if not self.configured:
-            return {"ok": False, "status": 400, "protocol": "openai", "content": "", "tool_calls": [], "tools_unsupported": False, "error": "尚未提供 API Key", "usage": zero}
+            return {"ok": False, "status": 400, "protocol": "openai", "content": "", "tool_calls": [], "tools_unsupported": False, "error": "尚未连接订阅凭证", "usage": zero}
         endpoint, proto = resolve_chat_endpoint(self.base_url, self.model)
         if _is_private_target(endpoint):
             return {"ok": False, "status": 400, "protocol": proto, "content": "", "tool_calls": [], "tools_unsupported": False, "error": "云端中转仅支持公网接口地址；局域网地址请用手机直连", "usage": zero}
@@ -501,10 +497,9 @@ class ModelGateway:
         messages: list[dict[str, Any]],
         temperature: float = 0.25,
     ) -> AsyncIterator[dict[str, Any]]:
-        """真实 SSE 逐字流式生成（支持 OpenAI/Gemini/OpenRouter/Grok 与 Anthropic；不支持流式时自动回退）。"""
         zero = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
         if not self.configured:
-            yield {"type": "error", "error": "尚未提供 API Key"}
+            yield {"type": "error", "error": "尚未连接订阅凭证"}
             return
         endpoint, proto = resolve_chat_endpoint(self.base_url, self.model)
         if _is_private_target(endpoint):
@@ -629,14 +624,12 @@ class ModelGateway:
             yield {"type": "error", "error": f"上游流式连接异常：{exc}"}
 
     async def check_balance(self) -> dict[str, Any]:
-        """纯 BYOK 实时余额查询（仅向用户自己的模型服务商官方接口发起只读查询，绝不保存密钥）。"""
         if not self.configured:
-            return {"ok": False, "supported": False, "reason": "未提供 API Key"}
+            return {"ok": False, "supported": False, "reason": "未连接订阅凭证"}
         base_low = self.base_url.lower()
         headers = {"Authorization": f"Bearer {self.api_key}", "Accept": "application/json"}
         try:
             async with httpx.AsyncClient(timeout=12.0) as client:
-                # 1. DeepSeek 官方余额接口: GET https://api.deepseek.com/user/balance
                 if "deepseek.com" in base_low:
                     root = self.base_url[:-3] if base_low.endswith("/v1") else self.base_url
                     r = await client.get(f"{root}/user/balance", headers=headers)
@@ -657,7 +650,6 @@ class ModelGateway:
                             }
                     return {"ok": False, "supported": True, "provider": "DeepSeek", "reason": f"HTTP {r.status_code}"}
 
-                # 2. OpenRouter 官方余额接口: GET https://openrouter.ai/api/v1/credits
                 if "openrouter.ai" in base_low:
                     r = await client.get("https://openrouter.ai/api/v1/credits", headers=headers)
                     if r.status_code == 200:
@@ -675,7 +667,6 @@ class ModelGateway:
                         }
                     return {"ok": False, "supported": True, "provider": "OpenRouter", "reason": f"HTTP {r.status_code}"}
 
-                # 3. 硅基流动 SiliconFlow: GET https://api.siliconflow.cn/v1/user/info
                 if "siliconflow" in base_low:
                     r = await client.get(f"{self.base_url}/user/info", headers=headers)
                     if r.status_code == 200:

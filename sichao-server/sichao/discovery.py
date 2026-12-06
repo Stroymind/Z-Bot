@@ -1,4 +1,3 @@
-"""Phase 1: 全球信息发现网络 — Source Registry、多语公开采集、去重、事件聚类与 Coverage Map。"""
 from __future__ import annotations
 
 import hashlib
@@ -156,7 +155,6 @@ def normalize_tokens(text: str) -> set[str]:
     tokens: set[str] = set()
     for part in clean.split():
         if re.search(r"[\u4e00-\u9fff]", part):
-            # 中文按 2-gram 切分，避免分词依赖
             if len(part) <= 2:
                 tokens.add(part)
             else:
@@ -184,7 +182,6 @@ def content_hash(title: str, url: str) -> str:
 def parse_rss_xml(xml_text: str, limit: int = 10) -> list[dict[str, str]]:
     out: list[dict[str, str]] = []
     root = ET.fromstring(xml_text.strip())
-    # 支持 RSS 2.0 (<item>) 与 Atom (<entry>)
     items = root.findall(".//item")
     if items:
         for it in items[:limit]:
@@ -270,7 +267,6 @@ async def fetch_source(db: Database, src: dict[str, Any], limit: int = 8) -> dic
 
 
 def cluster_unassigned_documents(db: Database, threshold: float = 0.42) -> list[str]:
-    """确定性事件去重与聚类：将相似标题的多条重复报道合并为同一个现实事件，避免把媒体密度当事件密度。"""
     created_or_updated: list[str] = []
     with db.connect() as conn:
         docs = conn.execute(
@@ -323,7 +319,6 @@ def cluster_unassigned_documents(db: Database, threshold: float = 0.42) -> list[
             )
             created_or_updated.append(matched_event_id)
         else:
-            # 同一事件的附加报道：仅追加证据记录，绝不重复建事件！
             db.upsert_event(
                 {"event_id": matched_event_id, "title": d["title"]},
                 evidence_list=[
@@ -343,7 +338,6 @@ def cluster_unassigned_documents(db: Database, threshold: float = 0.42) -> list[
 
 
 def build_coverage_map(db: Database) -> dict[str, Any]:
-    """基于真实可观测数据的信息覆盖地图（绝不编造覆盖率）。"""
     sources = db.list_sources()
     by_region: dict[str, int] = {}
     by_lang: dict[str, int] = {}

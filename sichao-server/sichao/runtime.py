@@ -1,4 +1,3 @@
-"""Phase 2-3 & 5: 持久化自主 Agent Runtime（任务队列、断点恢复、预算边界、质量门控、现实验证调度）。"""
 from __future__ import annotations
 
 import json
@@ -60,7 +59,6 @@ class AgentRuntime:
         return self.db.connect()
 
     def recover_stale_tasks(self) -> int:
-        """崩溃恢复：重启后将中断的 running 任务重新放回 queued（若未超重试上限）。"""
         with self.connect() as conn:
             cur = conn.execute(
                 """
@@ -198,7 +196,6 @@ class AgentRuntime:
                     )
             except Exception:
                 pass
-        # Quality Gate: 至少具备 1 条可追溯证据才允许通过质量门控
         quality_ok = len(evi) >= 1
         self._log_step(task_id, "VERIFY", f"Quality Gate 证据链核查：{'通过' if quality_ok else '缺少来源'}（{len(evi)} 条证据）")
         with self.connect() as conn:

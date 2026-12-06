@@ -1,12 +1,3 @@
-"""Zone 云端多步联网 Agent 引擎（纯 BYOK：仅透传用户自有 API Key，零平台 Token 消耗）。
-内置 5 个免付费 API 的真实联网工具 + 真实远程 HTTP MCP (JSON-RPC 2.0) / SKILL.md 动态挂载与执行：
-1) web_search: DuckDuckGo + Hacker News + Wikipedia 实时检索
-2) fetch_url: 真实抓取公开网页正文并清洗（含严格 SSRF 防护）
-3) github_search: GitHub 公开仓库实时检索
-4) arxiv_search: arXiv 最新论文实时检索
-5) wikipedia_search: 中英文维基百科实时事实检索
-6) 远程 HTTP MCP / SKILL.md 外部插件实时发现（tools/list）与工具调用（tools/call）
-"""
 from __future__ import annotations
 
 import asyncio
@@ -22,8 +13,45 @@ from typing import Any
 
 import httpx
 
+from .browser_use import BrowserSessionManager
 from .connectors import CONNECTOR_TOOLS_META, call_connector_tool
+from .credentials_vault import SecretRedactor
 from .gateway import ModelGateway
+
+_AGENT_REDACTOR = SecretRedactor()
+_AGENT_BROWSER = BrowserSessionManager()
+
+_LEAKED_MARKUP_RE = re.compile(
+    r"(?:</?\s*[｜|]\s*DSML\s*[｜|][\s\S]*$"
+    r"|<\|tool_calls_section_begin\|>[\s\S]*$"
+    r"|<function_calls>[\s\S]*?</function_calls>"
+    r"|<tool_call>[\s\S]*?</tool_call>)",
+    re.IGNORECASE,
+)
+_THINK_TAG_RE = re.compile(r"<(?:think|thinking|thought)>[\s\S]*?</(?:think|thinking|thought)>", re.IGNORECASE)
+
+
+def strip_leaked_tool_markup(text: str) -> str:
+    """Scrub leaked DSML / function_calls / <think> tags from assistant replies (PiBot pattern)."""
+    s = str(text or "")
+    s = _THINK_TAG_RE.sub("", s)
+    s = _LEAKED_MARKUP_RE.sub("", s)
+    return _AGENT_REDACTOR.redact(s).strip()
+
+
+async def tool_browser_open(url: str) -> str:
+    res = await _AGENT_BROWSER.open_url(url)
+    return res.get("text") if res.get("ok") else f"Browser open 失败：{res.get('error')}"
+
+
+async def tool_browser_snapshot(_arg: str = "") -> str:
+    res = _AGENT_BROWSER.snapshot()
+    return res.get("text") if res.get("ok") else f"Browser snapshot 失败：{res.get('error')}"
+
+
+async def tool_browser_click_ref(ref: str) -> str:
+    res = await _AGENT_BROWSER.click_ref(ref)
+    return res.get("text") if res.get("ok") else f"Browser click 失败：{res.get('error')}"
 
 USER_AGENT = "ZoneAgent/1.3 (+https://github.com/Stroymind/My-reader)"
 
@@ -43,7 +71,6 @@ BASE_TOOLS_SPEC = """你可以使用以下真实联网工具：
 
 
 def is_safe_public_url(url: str) -> tuple[bool, str]:
-    """严格 SSRF 防护：仅允许公网 http/https URL，拒绝回环/私网/云元数据地址。"""
     u = (url or "").strip()
     if not u.startswith(("http://", "https://")):
         return False, "仅支持 http:// 或 https:// 公开链接"
@@ -214,7 +241,6 @@ async def tool_fetch_url(url: str) -> str:
 
 
 def _parse_mcp_response(resp: httpx.Response) -> dict[str, Any] | None:
-    """解析 Streamable HTTP MCP 响应（支持 application/json 或 text/event-stream SSE）。"""
     ct = (resp.headers.get("content-type") or "").lower()
     raw = resp.text.strip()
     if not raw:
@@ -238,7 +264,6 @@ def _parse_mcp_response(resp: httpx.Response) -> dict[str, Any] | None:
 
 
 async def inspect_external_plugin(url: str, token: str = "") -> dict[str, Any]:
-    """真实探测远程 HTTP MCP 服务（JSON-RPC 2.0 tools/list）或公开 SKILL.md 技能文件。"""
     ok, msg = is_safe_public_url(url)
     if not ok:
         return {"ok": False, "error": msg}
@@ -252,7 +277,6 @@ async def inspect_external_plugin(url: str, token: str = "") -> dict[str, Any]:
         headers["Authorization"] = f"Bearer {token.strip()}"
 
     async with httpx.AsyncClient(timeout=14.0, follow_redirects=True) as client:
-        # 1. 尝试 Streamable HTTP MCP JSON-RPC 2.0: initialize -> tools/list
         if not u.lower().endswith((".md", ".txt")):
             try:
                 session_id = ""
@@ -303,7 +327,6 @@ async def inspect_external_plugin(url: str, token: str = "") -> dict[str, Any]:
             except Exception:
                 pass
 
-        # 2. 尝试公开 SKILL.md / Markdown / Text Skill 协议
         try:
             get_headers = {"User-Agent": USER_AGENT}
             if token.strip():
@@ -335,7 +358,6 @@ async def inspect_external_plugin(url: str, token: str = "") -> dict[str, Any]:
 
 
 async def call_remote_mcp_tool(url: str, tool_name: str, arguments: Any, token: str = "") -> str:
-    """真实调用远程 Streamable HTTP MCP 服务的 tools/call。"""
     ok, msg = is_safe_public_url(url)
     if not ok:
         return msg
@@ -409,6 +431,9 @@ TOOL_REGISTRY = {
     "arxiv_search": tool_arxiv_search,
     "wikipedia_search": tool_wikipedia_search,
     "fetch_url": tool_fetch_url,
+    "browser_open": tool_browser_open,
+    "browser_snapshot": tool_browser_snapshot,
+    "browser_click_ref": tool_browser_click_ref,
     "get_current_time": tool_get_current_time,
 }
 
@@ -476,6 +501,38 @@ _BUILTIN_TOOL_SCHEMAS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "browser_open",
+            "description": "在隔离多标签浏览器会话中打开公开 http/https 网页，提取带交互编号（[e1],[e2]...）的结构化页面快照。",
+            "parameters": {
+                "type": "object",
+                "properties": {"url": {"type": "string", "description": "完整的公开 http:// 或 https:// 链接"}},
+                "required": ["url"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "browser_click_ref",
+            "description": "点击当前浏览器标签页中指定编号 [eN] 的链接并跟随跳转到新页面。",
+            "parameters": {
+                "type": "object",
+                "properties": {"ref": {"type": "string", "description": "例如 e1 或 e3"}},
+                "required": ["ref"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "browser_snapshot",
+            "description": "读取当前活跃浏览器标签页的文本内容与交互元素编号列表。",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "get_current_time",
             "description": "获取准确的当前日期、星期与时间（北京时间与 UTC）。",
             "parameters": {"type": "object", "properties": {}},
@@ -489,6 +546,9 @@ _TOOL_LABELS: dict[str, str] = {
     "arxiv_search": "检索论文",
     "wikipedia_search": "查阅百科",
     "fetch_url": "读取网页",
+    "browser_open": "Browser 打开网页",
+    "browser_click_ref": "Browser 点击跳转",
+    "browser_snapshot": "Browser 读取快照",
     "get_current_time": "核对当前时间",
 }
 
@@ -509,7 +569,6 @@ def build_native_tool_schemas(
     dynamic_conn: dict[str, tuple[dict[str, Any], str]],
     dynamic_mcp: dict[str, tuple[str, str, str, str, dict[str, Any] | None]],
 ) -> tuple[list[dict[str, Any]], dict[str, str]]:
-    """为内置工具、已授权应用连接器与远程 MCP 生成标准 JSON Schema Function Calling 定义。"""
     schemas: list[dict[str, Any]] = list(_BUILTIN_TOOL_SCHEMAS)
     used: set[str] = {s["function"]["name"] for s in schemas}
     api_to_key: dict[str, str] = {n: n for n in used}
@@ -563,10 +622,12 @@ def _friendly_tool_label(t_name: str) -> str:
 def _extract_native_arg(t_name: str, raw_args: Any) -> Any:
     if not isinstance(raw_args, dict):
         return raw_args
-    if t_name == "get_current_time":
+    if t_name in ("get_current_time", "browser_snapshot"):
         return ""
-    if t_name == "fetch_url":
+    if t_name in ("fetch_url", "browser_open"):
         return str(raw_args.get("url") or raw_args.get("arg") or "").strip()
+    if t_name == "browser_click_ref":
+        return str(raw_args.get("ref") or raw_args.get("arg") or "").strip()
     if t_name in ("web_search", "github_search", "arxiv_search", "wikipedia_search"):
         return str(raw_args.get("query") or raw_args.get("arg") or next(iter(raw_args.values()), "")).strip()
     if t_name.startswith("mcp:"):
@@ -582,7 +643,6 @@ def _parse_tool_calls(text: str, allowed_tools: set[str]) -> list[tuple[str, Any
     s = (text or "").strip()
     if not s:
         return []
-    # 剥离可能的 ```json ... ``` 围栏
     fenced = re.sub(r"^```(?:json)?\s*|\s*```$", "", s, flags=re.I).strip()
     if fenced.startswith("{"):
         try:
@@ -641,14 +701,13 @@ async def stream_byok_agent_loop(
     connectors: list[dict[str, Any]] | None = None,
     max_steps: int = 4,
 ) -> AsyncIterator[dict[str, Any]]:
-    """OpenBot 级实时流式多步 Agent 引擎：原生 JSON Schema Function Calling 优先 + 真实 SSE 逐字流式输出 + 自动回退。"""
     usage_total = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
     if not gateway.configured:
         yield {
             "type": "done",
             "ok": False,
             "error": "BYOK_KEY_REQUIRED",
-            "reply": "请先在手机 Zbot 中配置你自己的 AI API Key。",
+            "reply": "请先在 Zbot 中连接你的订阅账号或电脑端服务。",
             "steps": [],
             "sources": [],
             "usage": usage_total,
@@ -733,7 +792,7 @@ async def stream_byok_agent_loop(
                 obs = f"未知工具：{t_name}"
         except Exception as exc:
             obs = f"工具 {t_name} 执行异常：{exc}"
-        return t_name, arg_str, obs
+        return t_name, arg_str, _AGENT_REDACTOR.redact(obs)
 
     steps: list[dict[str, str]] = []
     sources: list[dict[str, str]] = []
@@ -755,10 +814,8 @@ async def stream_byok_agent_loop(
                 new_srcs.append(src)
         return {**st, "sources": new_srcs}
 
-    # 第一阶段：原生 Function Calling 循环
     native_convo: list[dict[str, Any]] = [{"role": "system", "content": "\n\n".join(native_sys_parts)}, *history_msgs]
     fallback_to_prompt = False
-    yield {"type": "status", "text": "思考中…"}
 
     for step_idx in range(max_steps):
         res = await gateway.complete_with_tools(native_convo, tools=tool_schemas, temperature=0.2)
@@ -784,7 +841,7 @@ async def stream_byok_agent_loop(
 
         tool_calls = res.get("tool_calls") or []
         if not tool_calls:
-            final_text = str(res.get("content") or "").strip()
+            final_text = strip_leaked_tool_markup(str(res.get("content") or ""))
             if final_text:
                 yield {"type": "delta", "text": final_text}
             yield {
@@ -798,7 +855,6 @@ async def stream_byok_agent_loop(
             }
             return
 
-        # 并发执行所有原生工具调用，并实时推送 step_start / step 事件
         exec_plan: list[tuple[str, str, Any]] = []
         for tc in tool_calls[:4]:
             api_name = str(tc.get("name") or "")
@@ -839,7 +895,6 @@ async def stream_byok_agent_loop(
                 })
 
     if not fallback_to_prompt:
-        # 达到 max_steps 后，直接用真流式 SSE 汇总最终回答
         synth_msgs = native_convo + [{"role": "user", "content": "请汇总以上已查到的真实资料，给出结构清晰、带真实参考链接的最终中文回答。"}]
         streamed_parts: list[str] = []
         async for ev in gateway.stream_complete(synth_msgs, temperature=0.2):
@@ -850,7 +905,7 @@ async def stream_byok_agent_loop(
                     yield {"type": "delta", "text": chunk}
             elif ev.get("type") == "done":
                 _add_usage(ev.get("usage"))
-                final_reply = "".join(streamed_parts).strip() or str(ev.get("content") or "").strip()
+                final_reply = strip_leaked_tool_markup("".join(streamed_parts) or str(ev.get("content") or ""))
                 yield {
                     "type": "done",
                     "ok": True,
@@ -865,12 +920,13 @@ async def stream_byok_agent_loop(
                 break
         final, u_final = await gateway.complete_with_usage(synth_msgs, temperature=0.2)
         _add_usage(u_final)
-        if final:
-            yield {"type": "delta", "text": final}
+        final_clean = strip_leaked_tool_markup(final or "")
+        if final_clean:
+            yield {"type": "delta", "text": final_clean}
         yield {
             "type": "done",
             "ok": True,
-            "reply": final or "已收集多步资料，请稍后重试汇总。",
+            "reply": final_clean or "已收集多步资料，请稍后重试汇总。",
             "steps": steps,
             "sources": sources[:8],
             "usage": usage_total,
@@ -878,7 +934,6 @@ async def stream_byok_agent_loop(
         }
         return
 
-    # 第二阶段降级兼容：面向不支持原生 tools 参数的第三方/老接口，使用提示词 JSON 工具循环 + 流式汇总
     tools_prompt = BASE_TOOLS_SPEC
     if extra_tool_lines:
         tools_prompt += "\n\n当前已授权连接的应用与远程 MCP 工具：\n" + "\n".join(extra_tool_lines)
@@ -907,11 +962,13 @@ async def stream_byok_agent_loop(
             return
         calls = _parse_tool_calls(reply, allowed_tools)
         if not calls:
-            yield {"type": "delta", "text": reply}
+            clean_reply = strip_leaked_tool_markup(reply)
+            if clean_reply:
+                yield {"type": "delta", "text": clean_reply}
             yield {
                 "type": "done",
-                "ok": True,
-                "reply": reply,
+                "ok": bool(clean_reply),
+                "reply": clean_reply or "模型未返回文字。",
                 "steps": steps,
                 "sources": sources[:8],
                 "usage": usage_total,
@@ -940,12 +997,13 @@ async def stream_byok_agent_loop(
     synth_prompt = convo + [{"role": "user", "content": "请汇总以上已查到的真实资料，给出结构清晰、带真实参考链接的最终中文回答。"}]
     final, u_final = await gateway.complete_with_usage(synth_prompt, temperature=0.2)
     _add_usage(u_final)
-    if final:
-        yield {"type": "delta", "text": final}
+    clean_final = strip_leaked_tool_markup(final or "")
+    if clean_final:
+        yield {"type": "delta", "text": clean_final}
     yield {
         "type": "done",
         "ok": True,
-        "reply": final or "已收集多步资料，请稍后重试汇总。",
+        "reply": clean_final or "已收集多步资料，请稍后重试汇总。",
         "steps": steps,
         "sources": sources[:8],
         "usage": usage_total,

@@ -1,7 +1,3 @@
-"""Zone Computer-Use 本地电脑桥接节点（纯 BYOK：仅使用手机透传的用户自有 API Key）。
-在你的 Windows / macOS 电脑上双击 start-bridge.bat 启动后，在手机 Zone 里说：
-「连接电脑 http://你的局域网IP:8765」即可从手机语音真实操控这台电脑。
-"""
 from __future__ import annotations
 
 import base64
@@ -133,7 +129,6 @@ class WorkerReq(BaseModel):
 
 @app.post("/api/worker/run")
 async def run_heavy_worker(req: WorkerReq) -> dict[str, Any]:
-    """复杂任务自动转交本机已安装的强力 Agent CLI（Codex / Claude Code / DeepSeek Harness / OpenClaw），不绑死 Cursor。"""
     import shutil
 
     task = req.task.strip()
@@ -176,7 +171,6 @@ async def run_computer_use(req: RunReq, request: Request) -> dict[str, Any]:
             "summary": f"安全拦截：检测到敏感电脑操作「{goal}」，为保护本机数据已暂停执行。",
         }
 
-    # 1. 零 Token 直达常见桌面动作（无需大模型也可秒执行）
     url_m = re.search(r"(https?://\S+)", goal)
     if url_m and ("打开" in goal or "访问" in goal):
         res = _exec_action({"action": "open_url", "url": url_m.group(1)}, 1920, 1080)
@@ -186,14 +180,13 @@ async def run_computer_use(req: RunReq, request: Request) -> dict[str, Any]:
         res = _exec_action({"action": "open_app", "app": app_m.group(1)}, 1920, 1080)
         return {"ok": True, "summary": res, "steps": [res]}
 
-    # 2. 纯 BYOK 视觉/规划执行（透传用户手机里的 API Key，绝不消耗平台 Token）
     api_key = (request.headers.get("x-user-api-key") or "").strip()
     base_url = (request.headers.get("x-user-base-url") or "https://api.openai.com/v1").strip().rstrip("/")
     model = (request.headers.get("x-user-model") or "gpt-4o-mini").strip()
     if not api_key:
         return {
             "ok": False,
-            "summary": "电脑桥接已连通！简单指令如「电脑控屏 打开记事本 / 打开 https://...」可免 Key 直达；复杂画面操控请先在手机 Zone 里填入你自己的 AI API Key。",
+            "summary": "电脑服务已连通！简单指令如「打开记事本 / 打开 https://...」可直接执行；多步画面操控请先在 Zbot 连接你的订阅账号或电脑端服务。",
         }
 
     img_b64, sw, sh = _capture_screen_b64()

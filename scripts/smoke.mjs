@@ -1,4 +1,3 @@
-// 浏览器冒烟：批量导入、阅读、高亮、复制、摘录、书签、离线。样书只写在临时目录。
 import { spawn } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';

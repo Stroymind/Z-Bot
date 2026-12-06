@@ -1,9 +1,3 @@
-/**
- * 推文转文本 — client-side PWA
- * Content: api.fxtwitter.com → api.vxtwitter.com fallback
- * Translate: MyMemory (free) → Google gtx fallback → optional OpenAI-compatible
- */
-
 const SETTINGS_KEY = 'ttt_settings_v1';
 const HISTORY_KEY = 'ttt_history_v1';
 const MAX_HISTORY = 40;

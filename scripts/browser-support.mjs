@@ -7,8 +7,13 @@ export function browserPath() {
   if (!found) throw new Error('Set CHROME_PATH to a Chromium executable');
   return found;
 }
+export function browserArgs() {
+  const base = ['--no-sandbox', '--disable-gpu'];
+  const proxy = String(process.env.ZBOT_TEST_BROWSER_PROXY || '').trim();
+  return proxy ? [...base, `--proxy-server=${proxy}`, '--proxy-bypass-list=<-loopback>'] : base;
+}
 export async function serve(root) {
-  const types = { '.html':'text/html', '.js':'text/javascript', '.mjs':'text/javascript', '.css':'text/css', '.json':'application/json', '.woff2':'font/woff2', '.png':'image/png', '.webmanifest':'application/manifest+json' };
+  const types = { '.html':'text/html', '.js':'text/javascript', '.mjs':'text/javascript', '.css':'text/css', '.json':'application/json', '.woff2':'font/woff2', '.png':'image/png', '.webp':'image/webp', '.svg':'image/svg+xml', '.webmanifest':'application/manifest+json' };
   const server = createServer((req, res) => {
     let name;
     try { name = decodeURIComponent(new URL(req.url, 'http://localhost').pathname); } catch { res.writeHead(400).end(); return; }

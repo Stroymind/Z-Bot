@@ -1,0 +1,26 @@
+{
+  "id": "product-research",
+  "version": "0.1.0",
+  "purpose": "采集并去重商品来源数据，使用确定性程序计算毛利与缺失率，生成可溯源研究报告",
+  "entrypoint": "workflow.md",
+  "allowedTools": ["read_workspace", "data_analyze", "create_report"],
+  "inputSchema": {
+    "type": "object",
+    "required": ["keyword", "items"],
+    "properties": {
+      "keyword": { "type": "string" },
+      "items": { "type": "array" }
+    }
+  },
+  "outputSchema": {
+    "type": "object",
+    "required": ["sampleCount", "missingRate", "reportArtifactId"],
+    "properties": {
+      "sampleCount": { "type": "integer" },
+      "missingRate": { "type": "number" },
+      "reportArtifactId": { "type": "string" }
+    }
+  },
+  "verifier": "product-research-verify",
+  "requiresApproval": false
+}
