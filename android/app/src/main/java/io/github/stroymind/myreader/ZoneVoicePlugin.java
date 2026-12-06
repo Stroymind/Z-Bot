@@ -28,6 +28,11 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.util.ArrayList;
+import org.json.JSONObject;
+import org.vosk.Model;
+import org.vosk.Recognizer;
+import org.vosk.android.SpeechService;
+import org.vosk.android.StorageService;
 
 @CapacitorPlugin(
     name = "ZoneVoice",
@@ -37,6 +42,8 @@ import java.util.ArrayList;
 )
 public class ZoneVoicePlugin extends Plugin {
     private SpeechRecognizer recognizer;
+    private Model voskModel;
+    private SpeechService voskService;
     private MediaRecorder mediaRecorder;
     private File recordFile;
     private boolean pendingRecordAfterPerm = false;
@@ -175,14 +182,122 @@ public class ZoneVoicePlugin extends Plugin {
             main.post(() -> startNativeRecognizer(false, call));
             return;
         }
-        if (hasIntentActivity()) {
-            startActivityForResult(call, buildSpeechIntent(false), "onSpeechIntentResult");
+        startVoskOfflineRecognizer(call);
+    }
+
+    private void startVoskOfflineRecognizer(PluginCall startCall) {
+        Runnable runWithModel = () -> {
+            try {
+                if (voskService != null) {
+                    try { voskService.stop(); voskService.shutdown(); } catch (Exception ignored) {}
+                    voskService = null;
+                }
+                Recognizer rec = new Recognizer(voskModel, 16000.0f);
+                voskService = new SpeechService(rec, 16000.0f);
+                activeListening = true;
+                emitState(true);
+                voskService.startListening(new org.vosk.android.RecognitionListener() {
+                    @Override public void onPartialResult(String hypothesis) {
+                        String t = extractVoskText(hypothesis, "partial");
+                        if (!t.isEmpty()) {
+                            JSObject ev = new JSObject();
+                            ev.put("text", t);
+                            notifyListeners("partial", ev);
+                        }
+                    }
+                    @Override public void onResult(String hypothesis) {
+                        String t = extractVoskText(hypothesis, "text");
+                        if (!t.isEmpty()) {
+                            JSObject ev = new JSObject();
+                            ev.put("text", t);
+                            ev.put("wake", false);
+                            notifyListeners("result", ev);
+                            stopVoskOnly();
+                        }
+                    }
+                    @Override public void onFinalResult(String hypothesis) {
+                        String t = extractVoskText(hypothesis, "text");
+                        if (!t.isEmpty()) {
+                            JSObject ev = new JSObject();
+                            ev.put("text", t);
+                            ev.put("wake", false);
+                            notifyListeners("result", ev);
+                        }
+                        stopVoskOnly();
+                    }
+                    @Override public void onError(Exception exception) {
+                        stopVoskOnly();
+                        emitError("VOSK_ERROR", false);
+                    }
+                    @Override public void onTimeout() {
+                        stopVoskOnly();
+                    }
+                });
+                if (startCall != null) {
+                    JSObject ret = new JSObject();
+                    ret.put("started", true);
+                    ret.put("engine", "vosk-offline");
+                    startCall.resolve(ret);
+                }
+            } catch (Exception e) {
+                stopVoskOnly();
+                if (startCall != null) {
+                    if (hasIntentActivity()) {
+                        startActivityForResult(startCall, buildSpeechIntent(false), "onSpeechIntentResult");
+                    } else {
+                        JSObject ret = new JSObject();
+                        ret.put("started", false);
+                        ret.put("code", "NO_SPEECH_SERVICE");
+                        startCall.resolve(ret);
+                    }
+                }
+            }
+        };
+
+        if (voskModel != null) {
+            main.post(runWithModel);
             return;
         }
-        JSObject ret = new JSObject();
-        ret.put("started", false);
-        ret.put("code", "NO_SPEECH_SERVICE");
-        call.resolve(ret);
+        StorageService.unpack(
+            getContext(),
+            "vosk-model-cn",
+            "vosk-model-cn",
+            model -> {
+                voskModel = model;
+                main.post(runWithModel);
+            },
+            err -> {
+                if (startCall != null) {
+                    if (hasIntentActivity()) {
+                        startActivityForResult(startCall, buildSpeechIntent(false), "onSpeechIntentResult");
+                    } else {
+                        JSObject ret = new JSObject();
+                        ret.put("started", false);
+                        ret.put("code", "NO_SPEECH_SERVICE");
+                        startCall.resolve(ret);
+                    }
+                }
+            }
+        );
+    }
+
+    private String extractVoskText(String json, String key) {
+        if (json == null || json.isEmpty()) return "";
+        try {
+            return new JSONObject(json).optString(key, "").replaceAll("\\s+", "").trim();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private void stopVoskOnly() {
+        activeListening = false;
+        if (voskService != null) {
+            try { voskService.stop(); } catch (Exception ignored) {}
+            try { voskService.shutdown(); } catch (Exception ignored) {}
+            voskService = null;
+        }
+        emitState(false);
     }
 
     @ActivityCallback
@@ -408,6 +523,11 @@ public class ZoneVoicePlugin extends Plugin {
     }
 
     private void destroyRecognizer() {
+        if (voskService != null) {
+            try { voskService.stop(); } catch (Exception ignored) {}
+            try { voskService.shutdown(); } catch (Exception ignored) {}
+            voskService = null;
+        }
         if (recognizer != null) {
             try { recognizer.cancel(); } catch (Exception ignored) {}
             try { recognizer.destroy(); } catch (Exception ignored) {}

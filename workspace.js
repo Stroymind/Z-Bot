@@ -1,5 +1,5 @@
-// 书库之外的工作台：知识列表、笔记编辑、图谱、AI 面板。
-import { AI_PRESETS, aiConfigured, askText, clearAiKey, explainText, getAiConfig, saveAiConfig, testAi } from './ai.js';
+import { openAccountsSheet } from './ai-accounts-ui.js';
+import { aiConfigured, askText, explainText } from './ai.js';
 import { getActiveBot, renderBotSvg, triggerBotMood } from './bots.js';
 import { importMemoryText } from './memory.js';
 import {
@@ -70,7 +70,7 @@ export function showPane(name, opts = {}) {
     leaveTimer = setTimeout(() => {
       prevEl.classList.remove('z-leave-recede', 'z-leave-dive');
       nextEl.classList.remove('z-enter-far', 'z-enter-near');
-    }, 460);
+    }, 260);
   }
 
   document.querySelectorAll('[data-pane]').forEach(btn => {
@@ -80,7 +80,7 @@ export function showPane(name, opts = {}) {
   });
   document.querySelector('#library')?.classList.toggle('cosmos-on', name === 'graph');
   if (opts?.whisper) showSpaceWhisper(name);
-  if (name === 'graph') requestAnimationFrame(() => renderGraph(false));
+  if (name === 'graph') setTimeout(() => requestAnimationFrame(() => renderGraph(false)), animate ? 70 : 0);
   else cosmos?.setActive(false);
 }
 
@@ -176,10 +176,7 @@ function emptyKnowledge() {
   const wrap = h('div', 'empty knowledge-empty');
   const glow = h('div', 'empty-glow');
   glow.setAttribute('aria-hidden', 'true');
-  const cta = h('button', 'pill accent', '新建笔记');
-  cta.type = 'button';
-  cta.onclick = () => openEditor(null);
-  wrap.append(glow, h('p', '', '还没有笔记'), h('p', 'hint', '阅读时长按一段文字，或写下第一条想法。'), cta);
+  wrap.append(glow, h('p', '', '还没有笔记'), h('p', 'hint', '阅读时语音记下想法，或上滑底线直接说出「记一条笔记」。'));
   return wrap;
 }
 
@@ -569,7 +566,6 @@ export async function closeEditor() {
   $('#note-editor')?.classList.add('hidden');
 }
 
-/* ---------- 星海：深空知识地图 ---------- */
 const GRAPH_LIMIT = 160;
 const MOOD_CYCLE = ['auto', 'dawn', 'day', 'dusk', 'night'];
 const MOOD_NAME = { auto: '随时辰', dawn: '晨曦', day: '晴蓝', dusk: '暮色', night: '星夜' };
@@ -839,8 +835,8 @@ export function openAssistant(opts) {
   const list = h('ul', 'points');
   for (const point of state.ai.points) list.append(h('li', '', point));
   if (!aiConfigured()) {
-    body.append(h('p', 'ai-banner', '尚未配置 AI 密钥，以下是离线提炼的要点。配置你自己的 API Key 即可获得深度伴读解析。'));
-    const open = h('button', 'ai-foot-pill primary', '配置 API Key');
+    body.append(h('p', 'ai-banner', '尚未连接 AI 账号，以下是本地提炼的要点。连接订阅账号即可获得深度伴读解析。'));
+    const open = h('button', 'ai-foot-pill primary', '连接 AI 账号');
     open.type = 'button';
     open.onclick = () => { mask.classList.add('hidden'); openAiSettings(); };
     body.append(open);
@@ -876,39 +872,7 @@ export function openAssistant(opts) {
 }
 
 function openAiSettings() {
-  const cfg = getAiConfig();
-  $('#ai-base').value = cfg.baseUrl || '';
-  $('#ai-model').value = cfg.model || '';
-  $('#ai-key').value = '';
-  $('#ai-key').placeholder = cfg.apiKey ? '已保存在本机，留空则保持不变' : '粘贴 API Key（只保存在本机）';
-  $('#ai-settings-status').textContent = cfg.apiKey ? '已配置密钥，可点「测试」验证连通性。' : '点上方服务商一键填入地址，再粘贴密钥即可。';
-  const presetBox = $('#ai-presets');
-  if (presetBox) {
-    presetBox.replaceChildren();
-    for (const p of AI_PRESETS) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'ai-preset-chip' + (String(cfg.baseUrl || '').toLowerCase().includes(p.baseUrl.replace(/^https?:\/\//, '').split('/')[0]) ? ' on' : '');
-      b.textContent = p.label;
-      b.onclick = () => {
-        $('#ai-base').value = p.baseUrl;
-        $('#ai-model').value = p.model;
-        presetBox.querySelectorAll('.ai-preset-chip').forEach(x => x.classList.toggle('on', x === b));
-        if (p.localBridge) {
-          if (!$('#ai-key').value.trim()) $('#ai-key').value = 'local-cli';
-          $('#ai-settings-status').textContent = `已填入 ${p.label}（${p.model}）。在电脑运行 npm run ai:bridge 后，手机填电脑局域网 IP 即可直连本机官方 CLI 订阅额度。`;
-          $('#ai-base').focus();
-        } else {
-          $('#ai-settings-status').textContent = `已填入 ${p.label} 官方地址与推荐模型（${p.model}），粘贴密钥后点「测试」或「保存」。`;
-          $('#ai-key').focus();
-        }
-      };
-      presetBox.appendChild(b);
-    }
-  }
-  const sheet = $('#settings-mask');
-  sheet.classList.remove('hidden');
-  holdFocus(sheet);
+  openAccountsSheet();
 }
 
 const focusReturn = new WeakMap();
@@ -937,12 +901,6 @@ function releaseFocus(mask) {
   if (prev?.focus) prev.focus();
 }
 export function dismissAssistant() {
-  const settings = $('#settings-mask');
-  if (settings && !settings.classList.contains('hidden')) {
-    settings.classList.add('hidden');
-    releaseFocus(settings);
-    return true;
-  }
   const ai = $('#ai-mask');
   if (ai && !ai.classList.contains('hidden')) {
     aiToken++;
@@ -1030,7 +988,6 @@ export function initWorkspace(nextApi) {
     btn.addEventListener('click', () => showPane(btn.dataset.pane));
   });
   $('#btn-new-note')?.addEventListener('click', () => { showPane('knowledge'); openEditor(null); });
-  // 笔记页左缘右滑直接返回并自动保存（零顶部按钮）
   (() => {
     const ed = $('#note-editor');
     if (!ed) return;
@@ -1085,7 +1042,6 @@ export function initWorkspace(nextApi) {
       $('#ai-ask')?.requestSubmit();
     }
   });
-  // 下滑 Liquid-Glass AI 解读顶条关闭
   (() => {
     const sheet = $('#ai-mask .ai-glass-sheet');
     if (!sheet) return;
@@ -1104,7 +1060,7 @@ export function initWorkspace(nextApi) {
     e.preventDefault();
     const question = $('#ai-q').value.trim();
     if (!question) return;
-    if (!aiConfigured()) { api.toast('先在 AI 设置里保存密钥'); openAiSettings(); return; }
+    if (!aiConfigured()) { api.toast('先连接一个 AI 账号'); openAiSettings(); return; }
     const token = state.ai?.token;
     const slot = h('p', 'ai-wait', '正在回答…');
     $('#ai-body').prepend(slot);
@@ -1120,44 +1076,6 @@ export function initWorkspace(nextApi) {
     } catch (err) {
       if (token !== aiToken) return;
       slot.textContent = '没有得到回答：' + (err.message || err);
-    }
-  });
-  $('#ai-settings')?.addEventListener('submit', e => {
-    e.preventDefault();
-    const typed = $('#ai-key').value.trim();
-    const saved = saveAiConfig({
-      baseUrl: $('#ai-base').value.trim(),
-      model: $('#ai-model').value.trim(),
-      apiKey: typed || null
-    });
-    $('#ai-key').value = '';
-    $('#ai-settings-status').textContent = saved.hasKey ? '已保存。密钥只在这台设备上。' : '已保存接口和模型。还没有密钥。';
-    api.toast('AI 设置已保存');
-  });
-  $('#ai-settings-cancel')?.addEventListener('click', () => dismissAssistant());
-  $('#ai-settings-clear')?.addEventListener('click', () => {
-    clearAiKey();
-    $('#ai-key').value = '';
-    $('#ai-key').placeholder = '只保存在这台设备';
-    $('#ai-settings-status').textContent = '已清除这台设备上的密钥。';
-    api.toast('已清除密钥');
-  });
-  $('#ai-settings-test')?.addEventListener('click', async () => {
-    const status = $('#ai-settings-status');
-    const typed = $('#ai-key').value.trim();
-    const saved = getAiConfig();
-    const trial = {
-      baseUrl: $('#ai-base').value.trim() || saved.baseUrl,
-      model: $('#ai-model').value.trim() || saved.model,
-      apiKey: typed || saved.apiKey
-    };
-    if (!trial.apiKey) { status.textContent = '请先填写密钥。测试不会把它保存下来。'; return; }
-    status.textContent = '正在测试…密钥不会因此保存。';
-    try {
-      const text = await testAi(trial);
-      status.textContent = '测试成功：' + text.slice(0, 40) + (typed ? '。要留下这把密钥，请再点保存。' : '');
-    } catch (err) {
-      status.textContent = '测试没有成功：' + (err.message || err);
     }
   });
   $('#graph-reset')?.addEventListener('click', () => ensureCosmos()?.fit(true));

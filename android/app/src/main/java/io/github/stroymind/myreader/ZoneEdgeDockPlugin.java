@@ -28,12 +28,6 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
-/**
- * Zone 跨应用右缘吸附悬浮条（真实 Android WindowManager 系统悬浮窗）：
- * - 将卡片或卡片堆拖到屏幕右侧吸附后，即使退出 Zone 回到桌面或其他 App，仍贴附在手机右侧边缘
- * - 轻点或向左轻滑：立即拉起 Zone 回到该书或卡片堆继续阅读
- * - 向左上方拖到顶部「松手放回书流」区域：自动解除吸附并把卡片/堆放回原位
- */
 @CapacitorPlugin(name = "ZoneEdgeDock")
 public class ZoneEdgeDockPlugin extends Plugin {
     private static final String PREFS = "zone_edge_dock_v1";

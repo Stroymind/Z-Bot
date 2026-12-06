@@ -35,16 +35,41 @@ export function appearancePref() {
   const v = localStorage.getItem('rr-appearance') || 'system';
   return v === 'light' || v === 'dark' ? v : 'system';
 }
+export function setAppearancePref(pref) {
+  const next = pref === 'light' || pref === 'dark' ? pref : 'system';
+  localStorage.setItem('rr-appearance', next);
+  applyAppearance();
+  return next;
+}
+export function accentPref() {
+  return localStorage.getItem('rr-accent-mode') === 'bot' ? 'bot' : 'black';
+}
+export function setAccentPref(mode, botAccent = '') {
+  const next = mode === 'bot' ? 'bot' : 'black';
+  localStorage.setItem('rr-accent-mode', next);
+  if (botAccent) localStorage.setItem('rr-bot-accent', botAccent);
+  applyAppearance();
+  return next;
+}
 export function applyAppearance() {
   const pref = appearancePref();
+  const accMode = accentPref();
   const systemDark = !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
   const reading = !!document.getElementById('reader')?.classList.contains('active');
-  const inReaderPlugin = !!(reading || document.documentElement.classList.contains('in-bot-reader') || document.documentElement.classList.contains('legacy-reader-home'));
+  const inReaderPlugin = !!(reading || document.documentElement.classList.contains('in-bot-reader') || document.documentElement.classList.contains('legacy-reader-home') || document.documentElement.classList.contains('zbot-desktop-reader'));
   const dark = !(settings.eink && inReaderPlugin) && (pref === 'dark' || (pref === 'system' && systemDark));
   document.documentElement.classList.toggle('appearance-dark', dark);
   document.documentElement.classList.toggle('mode-eink', !!settings.eink);
   document.documentElement.classList.toggle('left-hand', !!settings.leftHand);
   document.documentElement.dataset.appearance = pref;
+  document.documentElement.dataset.accentMode = accMode;
+  if (accMode === 'bot') {
+    const botHex = localStorage.getItem('rr-bot-accent') || '';
+    if (botHex) document.documentElement.style.setProperty('--app-accent', botHex);
+    else document.documentElement.style.removeProperty('--app-accent');
+  } else {
+    document.documentElement.style.setProperty('--app-accent', dark ? '#f5f5f7' : '#111111');
+  }
   document.body?.classList.toggle('flow-scrolled', settings.flow === 'scrolled');
   document.body?.classList.toggle('writing-vrl', settings.writing === 'vertical-rl');
   const bg = (settings.eink && inReaderPlugin) ? '#ffffff' : (reading ? (THEMES[settings.theme]?.bg || '#faf9f6') : (dark ? '#000000' : '#ffffff'));
@@ -71,16 +96,17 @@ export function applyBodyTheme() {
 if (window.matchMedia) {
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyAppearance());
 }
-// 注入到 EPUB iframe 的样式
-// 中文书：引号、破折号、省略号用中文字形（全角），西文仍用 Literata
 export function fontStack(cjk) { const st = FONTS[settings.font].stack; return st && cjk && settings.font === 'serif' ? '"RR CJK Punct",' + st : st; }
 export function epubCss(cjk) {
   const eink = !!settings.eink;
   const vrl = settings.writing === 'vertical-rl';
+  const paginated = settings.flow !== 'scrolled' && !vrl;
   const t = eink ? { bg: '#ffffff', fg: '#000000', muted: '#444444' } : THEMES[settings.theme];
   const f = { stack: fontStack(cjk) };
-  const font = f.stack ? `html, body, p, div, span, li, blockquote, td, h1, h2, h3, h4, h5, h6 { font-family: ${f.stack} !important; }` : '';
-  // 隐形出版级自动排版：英文书自动连字断词与连字字偶距、中文书避头尾标点禁则、自动修正糟糕 EPUB 的错乱缩进与固定宽
+  const font = f.stack ? `html, body, body *, body *::before, body *::after { font-family: ${f.stack} !important; }` : '';
+  const flowFix = paginated
+    ? `body > div, body > section, body > article, body > main { height: auto !important; min-height: 0 !important; max-height: none !important; }`
+    : '';
   const langRules = cjk
     ? `p { text-align: justify; line-break: strict; overflow-wrap: break-word; margin: 0 0 0.45em !important; ${vrl ? 'text-indent: 2em;' : ''} }`
     : `p { text-align: justify; hyphens: auto; -webkit-hyphens: auto; hyphenate-limit-chars: 6 3 2; font-kerning: normal; font-variant-ligatures: common-ligatures contextual; margin: 0 0 0.62em !important; text-indent: 1.35em; }
@@ -89,12 +115,14 @@ h1 + p, h2 + p, h3 + p, h4 + p, hr + p, blockquote + p, body > p:first-of-type {
   return `@import url("${new URL('fonts/fonts.css', location.href)}");
 ${customFace}html { background: ${t.bg} !important; ${vrl ? 'writing-mode: vertical-rl !important; -webkit-writing-mode: vertical-rl !important; text-orientation: mixed !important;' : ''} }
 body { color: ${t.fg} !important; background: transparent !important; padding-top: 0 !important; padding-bottom: 0 !important; margin-top: 0 !important; margin-bottom: 0 !important; -webkit-text-size-adjust: 100%; overflow-wrap: anywhere; text-rendering: optimizeLegibility; ${vrl ? 'writing-mode: vertical-rl !important; -webkit-writing-mode: vertical-rl !important; text-orientation: mixed !important; line-break: strict;' : ''} }
-body, p, div, section, article { max-width: 100% !important; box-sizing: border-box !important; }
+${flowFix}
+html, body, body * { -webkit-user-select: text !important; user-select: text !important; -webkit-touch-callout: default !important; }
+p, div, section, article, blockquote, figure, table, pre { max-width: 100% !important; box-sizing: border-box !important; }
 p, div { margin-left: 0 !important; margin-right: 0 !important; }
 body * { color: inherit; }
 ${font}
 body { font-size: ${settings.size}px !important; }
-${f.stack ? 'p { font-size: 1em !important; }' : ''}
+${f.stack ? 'p, li, span, em, i, b, strong, font { font-size: inherit; }' : ''}
 p, li, blockquote, div { line-height: ${settings.lh} !important; }
 ${langRules}
 h1, h2, h3 { line-height: 1.35 !important; break-after: avoid; page-break-after: avoid; }

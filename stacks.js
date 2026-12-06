@@ -1,5 +1,3 @@
-// 手动分组的卡片堆。只存在 localStorage（rr-stacks），不改 IndexedDB 里的书。
-// 一本书最多属于一个卡片堆；成员少于两本的卡片堆会自动解散，书本身不受影响。
 const KEY = 'rr-stacks';
 const NAME_MAX = 40;
 
@@ -60,7 +58,6 @@ export function defaultStackName(list = listStacks()) {
   for (let n = list.length + 1; ; n++) if (!taken.has('卡片堆 ' + n)) return '卡片堆 ' + n;
 }
 
-// 新建：书会从原来的卡片堆里移过来。
 export function createStack(name, bookIds) {
   const ids = [...new Set((bookIds || []).filter(id => typeof id === 'string' && id))];
   if (ids.length < 2) return null;
@@ -88,7 +85,6 @@ export function addToStack(id, bookIds) {
   return getStack(id);
 }
 
-// 移出卡片堆，不删除书。
 export function removeFromStacks(bookIds) {
   return save(without(listStacks(), bookIds || []));
 }
@@ -101,7 +97,6 @@ export function setStackCollapsed(id, collapsed) {
   save(listStacks().map(s => (s.id === id ? { ...s, collapsed: !!collapsed } : s)));
 }
 
-// 只保留仍在书库里的书。
 export function reconcileStacks(liveIds) {
   const live = liveIds instanceof Set ? liveIds : new Set(liveIds || []);
   const list = listStacks();

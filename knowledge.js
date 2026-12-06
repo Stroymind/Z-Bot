@@ -1,4 +1,3 @@
-// 知识库：笔记、标签、笔记之间的关联。划线仍记在书上，这里做一份可编辑的投影。
 import { db } from './db.js';
 import { removeFromStacks } from './stacks.js';
 

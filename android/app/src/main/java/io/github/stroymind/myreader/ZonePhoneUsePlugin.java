@@ -14,11 +14,40 @@ import org.json.JSONObject;
 @CapacitorPlugin(name = "ZonePhoneUse")
 public class ZonePhoneUsePlugin extends Plugin {
 
+    private boolean isAccessibilitySettingEnabled() {
+        try {
+            int accEnabled = Settings.Secure.getInt(
+                getContext().getContentResolver(),
+                Settings.Secure.ACCESSIBILITY_ENABLED,
+                0
+            );
+            if (accEnabled != 1) return false;
+            String enabledServices = Settings.Secure.getString(
+                getContext().getContentResolver(),
+                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+            );
+            if (enabledServices == null || enabledServices.isEmpty()) return false;
+            String pkg = getContext().getPackageName();
+            String cls = ZonePhoneUseService.class.getName();
+            String shortCls = ZonePhoneUseService.class.getSimpleName();
+            for (String entry : enabledServices.split(":")) {
+                if (entry.contains(pkg) && (entry.contains(cls) || entry.endsWith("/." + shortCls) || entry.endsWith("/" + shortCls))) {
+                    return true;
+                }
+            }
+        } catch (Exception ignored) {}
+        return false;
+    }
+
     @PluginMethod
     public void getStatus(PluginCall call) {
+        boolean running = ZonePhoneUseService.isRunning();
+        boolean sysEnabled = isAccessibilitySettingEnabled();
         JSObject ret = new JSObject();
         ret.put("available", true);
-        ret.put("enabled", ZonePhoneUseService.isRunning());
+        ret.put("enabled", running);
+        ret.put("running", running);
+        ret.put("systemEnabled", sysEnabled);
         ret.put("foregroundPkg", ZonePhoneUseService.getForegroundPkg());
         ret.put("stopRequested", ZonePhoneUseService.isStopRequested());
         call.resolve(ret);
@@ -47,10 +76,30 @@ public class ZonePhoneUsePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void listInstalledApps(PluginCall call) {
+        ZonePhoneUseService svc = ZonePhoneUseService.getInstance();
+        if (svc == null) {
+            JSObject ret = new JSObject();
+            ret.put("apps", new JSArray());
+            call.resolve(ret);
+            return;
+        }
+        try {
+            JSObject ret = new JSObject();
+            ret.put("apps", svc.listInstalledApps());
+            call.resolve(ret);
+        } catch (Exception e) {
+            JSObject ret = new JSObject();
+            ret.put("apps", new JSArray());
+            call.resolve(ret);
+        }
+    }
+
+    @PluginMethod
     public void dumpScreen(PluginCall call) {
         ZonePhoneUseService svc = ZonePhoneUseService.getInstance();
         if (svc == null) {
-            call.reject("请先在系统设置中开启「Zone 手机控屏」无障碍服务");
+            call.reject("Enable Phone Use Accessibility Service first");
             return;
         }
         try {
@@ -58,8 +107,24 @@ public class ZonePhoneUsePlugin extends Plugin {
             JSObject ret = JSObject.fromJSONObject(raw);
             call.resolve(ret);
         } catch (Exception e) {
-            call.reject("读取屏幕控件失败: " + e.getMessage());
+            call.reject("Dump screen failed: " + e.getMessage());
         }
+    }
+
+    @PluginMethod
+    public void captureScreen(PluginCall call) {
+        ZonePhoneUseService svc = ZonePhoneUseService.getInstance();
+        if (svc == null) {
+            call.reject("Enable Phone Use Accessibility Service first");
+            return;
+        }
+        svc.captureScreenWithSoM(raw -> {
+            try {
+                call.resolve(JSObject.fromJSONObject(raw));
+            } catch (Exception e) {
+                call.reject("Capture screen failed: " + e.getMessage());
+            }
+        });
     }
 
     @PluginMethod
@@ -73,10 +138,20 @@ public class ZonePhoneUsePlugin extends Plugin {
         boolean ok = false;
         switch (action) {
             case "tap":
-                ok = svc.performTap(call.getFloat("x", 0f), call.getFloat("y", 0f), 60L);
+                ok = svc.performSmartTap(
+                    call.getFloat("x", 0f),
+                    call.getFloat("y", 0f),
+                    50L,
+                    call.getString("text", "")
+                );
                 break;
             case "long_press":
-                ok = svc.performTap(call.getFloat("x", 0f), call.getFloat("y", 0f), 620L);
+                ok = svc.performSmartTap(
+                    call.getFloat("x", 0f),
+                    call.getFloat("y", 0f),
+                    560L,
+                    ""
+                );
                 break;
             case "swipe":
                 ok = svc.performSwipe(
@@ -86,7 +161,21 @@ public class ZonePhoneUsePlugin extends Plugin {
                 );
                 break;
             case "type":
-                ok = svc.performTypeText(call.getString("text", ""));
+                ok = svc.performTypeText(
+                    call.getString("text", ""),
+                    call.getFloat("x", 0f),
+                    call.getFloat("y", 0f),
+                    Boolean.TRUE.equals(call.getBoolean("submit", false))
+                );
+                break;
+            case "press_enter":
+                ok = svc.performPressEnter();
+                break;
+            case "copy_text":
+                ok = svc.performCopyText(call.getString("text", ""));
+                break;
+            case "paste":
+                ok = svc.performPasteText(call.getFloat("x", 0f), call.getFloat("y", 0f));
                 break;
             case "back":
                 ok = svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK);
@@ -97,9 +186,16 @@ public class ZonePhoneUsePlugin extends Plugin {
             case "recents":
                 ok = svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS);
                 break;
-            case "open_app":
-                ok = svc.openAppByNameOrPkg(call.getString("app", ""));
-                break;
+            case "open_app": {
+                JSONObject openRes = svc.openAppWithResult(call.getString("app", ""));
+                JSObject retOpen = new JSObject();
+                retOpen.put("ok", openRes.optBoolean("ok", false));
+                retOpen.put("action", action);
+                retOpen.put("pkg", openRes.optString("pkg", ""));
+                retOpen.put("label", openRes.optString("label", ""));
+                call.resolve(retOpen);
+                return;
+            }
             case "wait":
                 ok = true;
                 break;

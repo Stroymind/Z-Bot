@@ -1,26 +1,28 @@
-// 兼容 OpenAI 的解释与问答 + 真实 BYOK 用量/充值余额估算与官方余额刷新。密钥只留在 localStorage。
+import { CLOUD_API } from './app-config.js';
 
 const KEY = 'rr-ai';
 const USAGE_KEY = 'zone-ai-usage-v2';
 const DEFAULTS = { baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-2.5-flash', apiKey: '' };
-const CLOUD_FALLBACK_DEFAULT = 'https://sichao-v2-server.onrender.com';
+const CLOUD_FALLBACK_DEFAULT = CLOUD_API;
 
 export const AI_PRESETS = [
   { id: 'gemini', label: 'Gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-2.5-flash' },
   { id: 'openai', label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4.1-mini' },
-  { id: 'codex', label: 'Codex API', baseUrl: 'https://api.openai.com/v1', model: 'gpt-5.1-codex-mini' },
+  { id: 'codex', label: 'Codex', baseUrl: 'https://api.openai.com/v1', model: 'gpt-5.1-codex-mini' },
   { id: 'claude', label: 'Claude', baseUrl: 'https://api.anthropic.com/v1', model: 'claude-sonnet-4-5' },
   { id: 'openrouter', label: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', model: 'google/gemini-2.5-flash' },
   { id: 'grok', label: 'Grok', baseUrl: 'https://api.x.ai/v1', model: 'grok-3-mini' },
   { id: 'groq', label: 'Groq', baseUrl: 'https://api.groq.com/openai/v1', model: 'llama-3.3-70b-versatile' },
-  { id: 'codex-cli', label: 'Codex 订阅桥', baseUrl: 'http://127.0.0.1:8787/v1', model: 'codex-cli', localBridge: true },
-  { id: 'gemini-cli', label: 'Gemini 订阅桥', baseUrl: 'http://127.0.0.1:8787/v1', model: 'gemini-cli', localBridge: true },
-  { id: 'claude-cli', label: 'Claude 订阅桥', baseUrl: 'http://127.0.0.1:8787/v1', model: 'claude-cli', localBridge: true }
+  { id: 'codex-cli', label: 'ChatGPT 订阅服务', baseUrl: 'http://127.0.0.1:8787/v1', model: 'codex-cli', localBridge: true },
+  { id: 'gemini-cli', label: 'Gemini 订阅服务', baseUrl: 'http://127.0.0.1:8787/v1', model: 'gemini-cli', localBridge: true },
+  { id: 'claude-cli', label: 'Claude 订阅服务', baseUrl: 'http://127.0.0.1:8787/v1', model: 'claude-cli', localBridge: true }
 ];
 
 const NEEDS_V1_RE = /^https?:\/\/(api\.openai\.com|api\.deepseek\.com|api\.siliconflow\.cn|api\.moonshot\.cn|api\.x\.ai|openrouter\.ai\/api|api\.groq\.com\/openai|dashscope\.aliyuncs\.com\/compatible-mode)$/i;
-const NO_TEMP_MODEL_RE = /(?:^|\/)(?:o1|o3|o4|gpt-5|codex)/i;
+const NO_TEMP_MODEL_RE = /(?:^|\/)(?:o1|o3|o4|gpt-5|gpt-6|codex)/i;
+const FAST_REASONING_RE = /(?:^|\/)(?:o1|o3|o4|gpt-5|gpt-6|codex|gemini-2\.5|gemini-3)/i;
 const RESPONSES_ONLY_MODEL_RE = /(?:^|\/).*codex/i;
+const unsupportedFastParamCache = new Set();
 
 export function resolveChatEndpoint(rawBase, model = '') {
   let base = String(rawBase || '').replace(/[\s\u200b-\u200d\ufeff]+/g, '').replace(/\/+$/, '');
@@ -61,20 +63,75 @@ function isPrivateHostUrl(url) {
   } catch { return false; }
 }
 
+const TRANSIENT_NET_RE = /(unable to resolve host|unknownhost|no address associated|failed to fetch|network\s*error|econnreset|etimedout|connection reset|socket|broken pipe|timeout|timed out|eof)/i;
+
+function isTransientNetError(err) {
+  if (!err || err.isHttpApiError) return false;
+  if (err.name === 'AbortError') return true;
+  return TRANSIENT_NET_RE.test(String(err.message || err));
+}
+
 export async function nativePostJson(url, headers = {}, payload = {}, timeoutMs = 45000) {
+  const capHttp = typeof window !== 'undefined' ? window?.Capacitor?.Plugins?.CapacitorHttp : null;
+  const maxAttempts = isPrivateHostUrl(url) ? 1 : 3;
+  let lastErr = null;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    if (attempt > 0) await new Promise(r => setTimeout(r, attempt === 1 ? 650 : 1500));
+    try {
+      if (capHttp && typeof capHttp.post === 'function') {
+        const res = await capHttp.post({
+          url,
+          headers: { 'Content-Type': 'application/json', ...headers },
+          data: payload,
+          connectTimeout: Math.min(25000, timeoutMs),
+          readTimeout: timeoutMs
+        });
+        let data = res?.data;
+        if (typeof data === 'string') {
+          try { data = JSON.parse(data); } catch { data = { _raw: data }; }
+        }
+        const status = Number(res?.status || 0);
+        return { ok: status >= 200 && status < 300, status, data: data || {} };
+      }
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+      try {
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...headers },
+          body: JSON.stringify(payload),
+          signal: ctrl.signal
+        });
+        const text = await res.text().catch(() => '');
+        let data = {};
+        try { data = text ? JSON.parse(text) : {}; } catch { data = { _raw: text }; }
+        return { ok: res.ok, status: res.status, data };
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch (err) {
+      lastErr = err;
+      if (attempt + 1 < maxAttempts && isTransientNetError(err)) continue;
+      throw err;
+    }
+  }
+  throw lastErr || new Error('Network request failed');
+}
+
+export async function nativePostForm(url, fields = {}, timeoutMs = 30000) {
+  const body = new URLSearchParams();
+  for (const [k, v] of Object.entries(fields || {})) if (v !== undefined && v !== null && v !== '') body.set(k, String(v));
   const capHttp = typeof window !== 'undefined' ? window?.Capacitor?.Plugins?.CapacitorHttp : null;
   if (capHttp && typeof capHttp.post === 'function') {
     const res = await capHttp.post({
       url,
-      headers: { 'Content-Type': 'application/json', ...headers },
-      data: payload,
-      connectTimeout: Math.min(25000, timeoutMs),
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+      data: Object.fromEntries(body.entries()),
+      connectTimeout: Math.min(20000, timeoutMs),
       readTimeout: timeoutMs
     });
     let data = res?.data;
-    if (typeof data === 'string') {
-      try { data = JSON.parse(data); } catch { data = { _raw: data }; }
-    }
+    if (typeof data === 'string') { try { data = JSON.parse(data); } catch { data = { _raw: data }; } }
     const status = Number(res?.status || 0);
     return { ok: status >= 200 && status < 300, status, data: data || {} };
   }
@@ -83,8 +140,8 @@ export async function nativePostJson(url, headers = {}, payload = {}, timeoutMs 
   try {
     const res = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...headers },
-      body: JSON.stringify(payload),
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+      body: body.toString(),
       signal: ctrl.signal
     });
     const text = await res.text().catch(() => '');
@@ -96,36 +153,81 @@ export async function nativePostJson(url, headers = {}, payload = {}, timeoutMs 
   }
 }
 
-export async function nativeGetJson(url, headers = {}, timeoutMs = 30000) {
-  const capHttp = typeof window !== 'undefined' ? window?.Capacitor?.Plugins?.CapacitorHttp : null;
-  if (capHttp && typeof capHttp.get === 'function') {
-    const res = await capHttp.get({
-      url,
-      headers,
-      connectTimeout: Math.min(20000, timeoutMs),
-      readTimeout: timeoutMs
-    });
-    let data = res?.data;
-    if (typeof data === 'string') {
-      try { data = JSON.parse(data); } catch { data = { _raw: data }; }
-    }
-    const status = Number(res?.status || 0);
-    return { ok: status >= 200 && status < 300, status, data: data || {} };
-  }
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-  try {
-    const res = await fetch(url, { method: 'GET', headers, signal: ctrl.signal });
-    const text = await res.text().catch(() => '');
-    let data = {};
-    try { data = text ? JSON.parse(text) : {}; } catch { data = { _raw: text }; }
-    return { ok: res.ok, status: res.status, data };
-  } finally {
-    clearTimeout(timer);
-  }
+let accountResolver = null;
+export function registerAccountResolver(fn) { accountResolver = typeof fn === 'function' ? fn : null; }
+export async function resolveCallConfig(cfg) {
+  if (cfg?.accountId && accountResolver) return accountResolver(cfg);
+  return cfg;
 }
 
-// 常见主流模型官方公开单价参考（每百万 tokens：in=输入, out=输出）
+function readAccounts() {
+  try {
+    const arr = JSON.parse(localStorage.getItem('zone-ai-accounts-v1') || '[]');
+    return Array.isArray(arr) ? arr : [];
+  } catch { return []; }
+}
+
+const PROVIDER_ENDPOINTS = {
+  chatgpt: { baseUrl: 'https://api.openai.com/v1', proto: 'openai-responses' },
+  nanogpt: { baseUrl: 'https://nano-gpt.com/api/v1', proto: 'openai' },
+  huggingface: { baseUrl: 'https://router.huggingface.co/v1', proto: 'openai' },
+  openrouter: { baseUrl: 'https://openrouter.ai/api/v1', proto: 'openai' },
+  poe: { baseUrl: 'https://api.poe.com/v1', proto: 'openai' },
+  desktop: { baseUrl: 'http://127.0.0.1:8787/v1', proto: 'openai' }
+};
+
+function defaultAccountConfig() {
+  const accs = readAccounts().filter(a => a.status === 'ready' && Array.isArray(a.models) && a.models.length);
+  if (!accs.length) return null;
+  let binding = null;
+  try { binding = JSON.parse(localStorage.getItem('zone-ai-default-binding-v1') || 'null'); } catch {}
+  const acc = accs.find(a => a.id === binding?.accountId) || accs[0];
+  const model = acc.models.some(m => m.id === binding?.model) && acc.id === binding?.accountId ? binding.model : (acc.defaultModel || acc.models[0].id);
+  const ep = PROVIDER_ENDPOINTS[acc.provider] || PROVIDER_ENDPOINTS.openrouter;
+  return { accountId: acc.id, provider: acc.provider, proto: ep.proto, baseUrl: acc.baseUrl || ep.baseUrl, apiKey: acc.accessToken || '', model };
+}
+
+export async function nativeGetJson(url, headers = {}, timeoutMs = 30000) {
+  const capHttp = typeof window !== 'undefined' ? window?.Capacitor?.Plugins?.CapacitorHttp : null;
+  const maxAttempts = isPrivateHostUrl(url) ? 1 : 3;
+  let lastErr = null;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    if (attempt > 0) await new Promise(r => setTimeout(r, attempt === 1 ? 600 : 1400));
+    try {
+      if (capHttp && typeof capHttp.get === 'function') {
+        const res = await capHttp.get({
+          url,
+          headers,
+          connectTimeout: Math.min(20000, timeoutMs),
+          readTimeout: timeoutMs
+        });
+        let data = res?.data;
+        if (typeof data === 'string') {
+          try { data = JSON.parse(data); } catch { data = { _raw: data }; }
+        }
+        const status = Number(res?.status || 0);
+        return { ok: status >= 200 && status < 300, status, data: data || {} };
+      }
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+      try {
+        const res = await fetch(url, { method: 'GET', headers, signal: ctrl.signal });
+        const text = await res.text().catch(() => '');
+        let data = {};
+        try { data = text ? JSON.parse(text) : {}; } catch { data = { _raw: text }; }
+        return { ok: res.ok, status: res.status, data };
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch (err) {
+      lastErr = err;
+      if (attempt + 1 < maxAttempts && isTransientNetError(err)) continue;
+      throw err;
+    }
+  }
+  throw lastErr || new Error('Network request failed');
+}
+
 const MODEL_PRICES = [
   { re: /deepseek[-_]?reasoner|deepseek[-_]?r1/i, currency: 'CNY', inPerM: 4.0, outPerM: 16.0, label: 'DeepSeek R1' },
   { re: /deepseek/i, currency: 'CNY', inPerM: 2.0, outPerM: 3.0, label: 'DeepSeek Chat' },
@@ -133,9 +235,9 @@ const MODEL_PRICES = [
   { re: /qwen/i, currency: 'CNY', inPerM: 0.8, outPerM: 2.0, label: 'Qwen' },
   { re: /glm|zhipu/i, currency: 'CNY', inPerM: 1.0, outPerM: 2.0, label: 'GLM' },
   { re: /moonshot|kimi/i, currency: 'CNY', inPerM: 2.0, outPerM: 10.0, label: 'Kimi' },
-  { re: /doubao/i, currency: 'CNY', inPerM: 0.8, outPerM: 2.0, label: '豆包' },
+  { re: /doubao/i, currency: 'CNY', inPerM: 0.8, outPerM: 2.0, label: 'Doubao' },
   { re: /gpt-4o-mini|gpt-4\.1-mini|gpt-4\.1-nano/i, currency: 'USD', inPerM: 0.15, outPerM: 0.60, label: 'GPT Mini' },
-  { re: /gpt-4o|gpt-4\.1|gpt-5/i, currency: 'USD', inPerM: 2.50, outPerM: 10.0, label: 'GPT Flagship' },
+  { re: /gpt-4o|gpt-4\.1|gpt-5|gpt-6/i, currency: 'USD', inPerM: 2.50, outPerM: 10.0, label: 'GPT Flagship' },
   { re: /claude.*haiku/i, currency: 'USD', inPerM: 0.80, outPerM: 4.0, label: 'Claude Haiku' },
   { re: /claude.*sonnet/i, currency: 'USD', inPerM: 3.0, outPerM: 15.0, label: 'Claude Sonnet' },
   { re: /claude.*opus/i, currency: 'USD', inPerM: 15.0, outPerM: 75.0, label: 'Claude Opus' },
@@ -150,9 +252,9 @@ export function getModelPricing(model = '', baseUrl = '') {
   const hit = MODEL_PRICES.find(p => p.re.test(m));
   if (hit) return hit;
   if (/(deepseek|siliconflow|dashscope|moonshot|bigmodel|volces|baichuan|minimax)/.test(b)) {
-    return { currency: 'CNY', inPerM: 2.0, outPerM: 4.0, label: '国内通用估算' };
+    return { currency: 'CNY', inPerM: 2.0, outPerM: 4.0, label: 'Standard' };
   }
-  return { currency: 'USD', inPerM: 0.50, outPerM: 1.50, label: '通用估算' };
+  return { currency: 'USD', inPerM: 0.50, outPerM: 1.50, label: 'Standard' };
 }
 
 function todayTag() {
@@ -212,7 +314,6 @@ export function recordAiUsage(tokensOrObj, model = '') {
   }
   const pricing = getModelPricing(mod || getAiConfig().model, getAiConfig().baseUrl);
   const rawCost = (pt / 1000000) * pricing.inPerM + (ct / 1000000) * pricing.outPerM;
-  // 若币种不一致按 1 USD ≈ 7.2 CNY 粗略换算
   let deltaCost = rawCost;
   if (pricing.currency !== u.currency) {
     deltaCost = pricing.currency === 'USD' && u.currency === 'CNY' ? rawCost * 7.2 : rawCost / 7.2;
@@ -253,44 +354,26 @@ export function resetAiUsage() {
   return u;
 }
 
-export async function fetchLiveBalance(cloudApiBase) {
-  const cfg = getAiConfig();
-  if (!cfg.apiKey) return { ok: false, supported: false, reason: '请先填入你的 API Key' };
-  const api = String(cloudApiBase || '').replace(/\/+$/, '');
-  if (!api) return { ok: false, supported: false, reason: '未配置云端代理地址' };
-  try {
-    const { data } = await nativePostJson(`${api}/api/byok/balance`, {
-      'X-User-Api-Key': cfg.apiKey,
-      'X-User-Base-Url': cfg.baseUrl || '',
-      'X-User-Model': cfg.model || ''
-    }, {}, 35000);
-    if (data?.ok && data.balance != null) {
-      const u = getAiUsage();
-      u.liveBalance = Number(data.balance);
-      u.liveCurrency = data.currency === 'USD' ? 'USD' : 'CNY';
-      u.liveProvider = String(data.provider || '');
-      u.liveUpdatedAt = Date.now();
-      if (!u.rechargeAmount && u.liveBalance > 0) {
-        u.rechargeAmount = Number(u.liveBalance.toFixed(2));
-        u.currency = u.liveCurrency;
-      }
-      saveAiUsage(u);
-    }
-    return data;
-  } catch (err) {
-    return { ok: false, supported: false, reason: err?.name === 'AbortError' ? '云端节点正在冷启动，请稍后重试' : (err?.message || '网络异常') };
-  }
+export async function fetchLiveBalance() {
+  return { ok: false, supported: false, reason: '' };
 }
 
-export function getAiConfig() {
+function getLegacyConfig() {
   try { return Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem(KEY) || '{}')); }
   catch { return Object.assign({}, DEFAULTS); }
 }
 
-export function aiConfigured() { return !!String(getAiConfig().apiKey || '').trim(); }
+export function getAiConfig() {
+  return defaultAccountConfig() || getLegacyConfig();
+}
+
+export function aiConfigured() {
+  if (defaultAccountConfig()) return true;
+  return !!String(getLegacyConfig().apiKey || '').trim();
+}
 
 export function saveAiConfig(patch) {
-  const cur = getAiConfig();
+  const cur = getLegacyConfig();
   const rawBase = String(patch.baseUrl ?? cur.baseUrl ?? DEFAULTS.baseUrl).replace(/[\s\u200b-\u200d\ufeff]+/g, '');
   const cleanKey = patch.apiKey == null ? String(cur.apiKey || '').trim() : String(patch.apiKey).replace(/[\r\n\u200b-\u200d\ufeff]+/g, '').trim();
   const next = {
@@ -303,7 +386,7 @@ export function saveAiConfig(patch) {
 }
 
 export function clearAiKey() {
-  const cur = getAiConfig();
+  const cur = getLegacyConfig();
   cur.apiKey = '';
   localStorage.setItem(KEY, JSON.stringify(cur));
 }
@@ -330,20 +413,20 @@ export function extractApiErrorText(data) {
 
 function formatHttpApiError(status, data, model) {
   const rawMsg = extractApiErrorText(data);
-  if (status === 401) return `密钥无效或已过期（401）${rawMsg ? `：${rawMsg.slice(0, 120)}` : ''}`;
-  if (status === 402) return `账号余额不足（402）${rawMsg ? `：${rawMsg.slice(0, 120)}` : ''}`;
-  if (status === 403) return `无权限访问该接口或模型（403）${rawMsg ? `：${rawMsg.slice(0, 120)}` : ''}`;
-  if (status === 404) return `接口地址或模型「${model}」不存在（404）${rawMsg ? `：${rawMsg.slice(0, 90)}` : ''}`;
+  if (status === 401) return `账号授权已过期（401）${rawMsg ? `：${rawMsg.slice(0, 120)}` : ''}`;
+  if (status === 402) return `订阅额度不足（402）${rawMsg ? `：${rawMsg.slice(0, 120)}` : ''}`;
+  if (status === 403) return `无权限访问该模型（403）${rawMsg ? `：${rawMsg.slice(0, 120)}` : ''}`;
+  if (status === 404) return `模型「${model}」暂不可用（404）${rawMsg ? `：${rawMsg.slice(0, 90)}` : ''}`;
   if (status === 429) {
     if (QUOTA_ERR_RE.test(rawMsg)) {
-      return `当前 API 密钥额度已用尽（429）：${rawMsg.slice(0, 130)}。请切换 Gemini / OpenRouter / Groq 或本地 Codex 桥接。`;
+      return `当前订阅额度已达上限（429）：${rawMsg.slice(0, 130)}`;
     }
-    return `服务商限流或免费额度已满（429）${rawMsg ? `：${rawMsg.slice(0, 130)}` : '（请检查该 API Key 是否有余额或免费速率已达上限）'}`;
+    return `请求频率已达上限（429）${rawMsg ? `：${rawMsg.slice(0, 130)}` : ''}`;
   }
   return rawMsg || `请求失败（HTTP ${status || '未知'}）`;
 }
 
-function toResponsesBody(messages, model) {
+export function toResponsesBody(messages, model, { stream = false, store = false, fastMode = false, allowMaxTokens = true } = {}) {
   const sys = [];
   const input = [];
   for (const m of messages || []) {
@@ -355,17 +438,24 @@ function toResponsesBody(messages, model) {
         if (p?.type === 'text') parts.push({ type: role === 'assistant' ? 'output_text' : 'input_text', text: String(p.text || '') });
         else if (p?.type === 'image_url' && p.image_url?.url) parts.push({ type: 'input_image', image_url: String(p.image_url.url) });
       }
-      input.push({ role, content: parts.length ? parts : [{ type: 'input_text', text: '' }] });
+      input.push({ role, content: parts.length ? parts : [{ type: role === 'assistant' ? 'output_text' : 'input_text', text: '' }] });
     } else {
       input.push({ role, content: String(m.content || '') });
     }
   }
-  const body = { model, input: input.length ? input : [{ role: 'user', content: '你好' }] };
-  if (sys.length) body.instructions = sys.join('\n\n');
+  const body = {
+    model,
+    input: input.length ? input : [{ role: 'user', content: '你好' }],
+    instructions: sys.length ? sys.join('\n\n') : 'You are a helpful assistant.',
+    store: !!store,
+    ...(stream ? { stream: true } : {}),
+    ...(fastMode && allowMaxTokens ? { max_output_tokens: 480 } : {}),
+    ...(fastMode && FAST_REASONING_RE.test(String(model || '')) ? { reasoning: { effort: 'low' } } : {})
+  };
   return body;
 }
 
-function extractResponsesText(data) {
+export function extractResponsesText(data) {
   if (typeof data?.output_text === 'string' && data.output_text.trim()) return data.output_text.trim();
   const out = [];
   for (const item of (Array.isArray(data?.output) ? data.output : [])) {
@@ -377,7 +467,42 @@ function extractResponsesText(data) {
   return out.join('\n').trim();
 }
 
-function toAnthropicBody(messages, model, temperature) {
+export function parseResponsesSse(rawText = '') {
+  let acc = '';
+  let doneText = '';
+  let completedText = '';
+  let usage = null;
+  let error = '';
+  const frames = String(rawText || '').replace(/\r\n/g, '\n').split('\n\n');
+  for (const frame of frames) {
+    const dataLines = [];
+    for (const line of frame.split('\n')) {
+      if (line.startsWith('data:')) dataLines.push(line.slice(5).trimStart());
+    }
+    const payload = dataLines.join('\n').trim();
+    if (!payload || payload === '[DONE]') continue;
+    let ev = null;
+    try { ev = JSON.parse(payload); } catch { continue; }
+    if (!ev || typeof ev !== 'object') continue;
+    if (ev.type === 'response.output_text.delta' && typeof ev.delta === 'string') {
+      acc += ev.delta;
+    } else if (ev.type === 'response.output_text.done' && typeof ev.text === 'string' && ev.text.trim()) {
+      doneText = ev.text;
+    } else if (ev.type === 'response.completed' && ev.response) {
+      if (ev.response.usage) usage = ev.response.usage;
+      const t = extractResponsesText(ev.response);
+      if (t) completedText = t;
+    } else if (ev.type === 'response.failed') {
+      error = String(ev.response?.error?.message || ev.error?.message || '响应失败');
+    } else if (ev.type === 'error') {
+      error = String(ev.error?.message || ev.message || '响应失败');
+    }
+  }
+  const text = (acc || doneText || completedText).trim();
+  return { text, usage: usage || {}, error };
+}
+
+function toAnthropicBody(messages, model, temperature, maxTokens = 2048) {
   const sys = [];
   const userMsgs = [];
   for (const m of messages || []) {
@@ -397,22 +522,25 @@ function toAnthropicBody(messages, model, temperature) {
       userMsgs.push({ role: m.role || 'user', content: String(m.content || '') });
     }
   }
-  const body = { model, max_tokens: 2048, temperature, messages: userMsgs.length ? userMsgs : [{ role: 'user', content: '你好' }] };
+  const body = { model, max_tokens: maxTokens, temperature, messages: userMsgs.length ? userMsgs : [{ role: 'user', content: '你好' }] };
   if (sys.length) body.system = sys.join('\n\n');
   return body;
 }
 
 export async function complete(messages, override) {
-  const cfg = Object.assign({}, getAiConfig(), override || {});
+  const base = override && !override.accountId && override.apiKey ? getLegacyConfig() : getAiConfig();
+  const cfg = await resolveCallConfig(Object.assign({}, base, override || {}));
   const apiKey = String(cfg.apiKey || '').replace(/[\r\n\u200b-\u200d\ufeff]+/g, '').trim();
   if (!apiKey) {
-    const err = new Error('尚未配置密钥');
+    const err = new Error('尚未连接 AI 账号');
     err.code = 'NO_KEY';
     throw err;
   }
   const model = String(cfg.model || DEFAULTS.model).trim() || DEFAULTS.model;
-  const { url: endpoint, proto } = resolveChatEndpoint(cfg.baseUrl, model);
-  if (!/^https?:\/\//i.test(endpoint)) throw new Error('接口地址需要以 http:// 或 https:// 开头');
+  const { url: endpoint, proto } = cfg.proto === 'openai-responses'
+    ? { url: `${String(cfg.baseUrl).replace(/\/+$/, '')}/responses`, proto: 'openai-responses' }
+    : resolveChatEndpoint(cfg.baseUrl, model);
+  if (!/^https?:\/\//i.test(endpoint)) throw new Error('服务连接无效');
 
   const recordAndReturn = (text, reasoning, pt, ct, tt) => {
     const out = String(text || '').trim();
@@ -429,23 +557,57 @@ export async function complete(messages, override) {
 
   let directErr = '';
   try {
+    const useResponsesStream = proto === 'openai-responses' && cfg.provider === 'chatgpt';
     const headers = proto === 'anthropic'
       ? { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' }
-      : { Authorization: 'Bearer ' + apiKey };
-    const body = proto === 'anthropic'
-      ? toAnthropicBody(messages, model, 0.3)
-      : (proto === 'openai-responses'
-        ? toResponsesBody(messages, model)
-        : (NO_TEMP_MODEL_RE.test(model) ? { model, messages } : { model, temperature: 0.3, messages }));
-    let res = await nativePostJson(endpoint, headers, body, 45000);
-    // 瞬时 429 速率限制自动退避重试 1 次（若是明确余额/配额耗尽则不浪费时间直接提示）
+      : {
+          Authorization: 'Bearer ' + apiKey,
+          ...(useResponsesStream ? { Accept: 'text/event-stream' } : {})
+        };
+    const botUserField = cfg.provider === 'desktop' && cfg.botId
+      ? { user: `zbot:${cfg.botId}${cfg.botName ? ':' + cfg.botName : ''}` }
+      : {};
+    const fastKey = `${endpoint}|${model}`;
+    let fastMode = !!cfg.fastMode && !unsupportedFastParamCache.has(fastKey);
+    let allowMaxTokens = !/^https:\/\/chatgpt\.com\//i.test(endpoint);
+    const buildBody = (useFast, forceStream = useResponsesStream, withMaxTok = allowMaxTokens) => {
+      if (proto === 'anthropic') return toAnthropicBody(messages, model, useFast ? 0.1 : 0.3, useFast ? 512 : 2048);
+      if (proto === 'openai-responses') return toResponsesBody(messages, model, { stream: forceStream, store: false, fastMode: useFast, allowMaxTokens: withMaxTok });
+      if (NO_TEMP_MODEL_RE.test(model)) {
+        return useFast
+          ? { model, messages, max_completion_tokens: 512, ...(FAST_REASONING_RE.test(model) ? { reasoning_effort: 'low' } : {}), ...botUserField }
+          : { model, messages, ...botUserField };
+      }
+      return useFast
+        ? { model, temperature: 0.1, max_tokens: 512, ...(FAST_REASONING_RE.test(model) ? { reasoning_effort: 'low' } : {}), messages, ...botUserField }
+        : { model, temperature: 0.3, messages, ...botUserField };
+    };
+    let body = buildBody(fastMode, useResponsesStream, allowMaxTokens);
+    const callTimeout = cfg.provider === 'desktop' ? 330000 : (fastMode ? 42000 : 90000);
+    let res = await nativePostJson(endpoint, headers, body, callTimeout);
+    if (!res.ok && fastMode && allowMaxTokens && (res.status === 400 || res.status === 422) && /max_output_tokens/i.test(extractApiErrorText(res.data))) {
+      allowMaxTokens = false;
+      body = buildBody(true, useResponsesStream, false);
+      res = await nativePostJson(endpoint, headers, body, callTimeout);
+    }
+    if (!res.ok && fastMode && (res.status === 400 || res.status === 422) && /reasoning|effort|max_output_tokens|max_completion_tokens|unsupported|unknown|invalid/i.test(extractApiErrorText(res.data))) {
+      unsupportedFastParamCache.add(fastKey);
+      fastMode = false;
+      body = buildBody(false, useResponsesStream, false);
+      res = await nativePostJson(endpoint, headers, body, callTimeout);
+    }
+    if (!res.ok && proto === 'openai-responses' && !useResponsesStream && /stream must be set to true/i.test(extractApiErrorText(res.data))) {
+      body = buildBody(fastMode, true);
+      res = await nativePostJson(endpoint, { ...headers, Accept: 'text/event-stream' }, body, callTimeout);
+    }
     if (res.status === 429 && !QUOTA_ERR_RE.test(extractApiErrorText(res.data))) {
       await new Promise(r => setTimeout(r, 1500));
-      res = await nativePostJson(endpoint, headers, body, 45000);
+      res = await nativePostJson(endpoint, headers, body, callTimeout);
     }
     if (!res.ok) {
       const apiErr = new Error(formatHttpApiError(res.status, res.data, model));
       apiErr.isHttpApiError = true;
+      if (res.status === 401 || res.status === 403) apiErr.isAuthError = true;
       throw apiErr;
     }
     if (proto === 'anthropic') {
@@ -455,6 +617,16 @@ export async function complete(messages, override) {
       return recordAndReturn(text, '', u.input_tokens || 0, u.output_tokens || 0, (u.input_tokens || 0) + (u.output_tokens || 0));
     }
     if (proto === 'openai-responses') {
+      if (typeof res.data?._raw === 'string' && res.data._raw.includes('data:')) {
+        const sse = parseResponsesSse(res.data._raw);
+        if (sse.error) {
+          const apiErr = new Error(sse.error);
+          apiErr.isHttpApiError = true;
+          throw apiErr;
+        }
+        const u = sse.usage || {};
+        return recordAndReturn(sse.text, '', u.input_tokens || 0, u.output_tokens || 0, u.total_tokens || ((u.input_tokens || 0) + (u.output_tokens || 0)));
+      }
       const text = extractResponsesText(res.data);
       const u = res.data?.usage || {};
       return recordAndReturn(text, '', u.input_tokens || 0, u.output_tokens || 0, u.total_tokens || ((u.input_tokens || 0) + (u.output_tokens || 0)));
@@ -464,18 +636,17 @@ export async function complete(messages, override) {
     return recordAndReturn(msgObj.content, msgObj.reasoning_content, u.prompt_tokens || 0, u.completion_tokens || 0, u.total_tokens || 0);
   } catch (err) {
     if (err?.isHttpApiError) throw err;
-    directErr = err?.name === 'AbortError' ? '直连超时' : String(err?.message || '直连失败');
+    directErr = err?.name === 'AbortError' ? '连接超时' : String(err?.message || '连接失败');
   }
 
-  // 若手机直连公网接口失败（如跨境网络/CORS），自动走无状态云端 BYOK 中转重试（0 平台额度、不保存 Key）
   const cloudApi = (() => {
-    try { return String(override?.cloudApi || localStorage.getItem('zone-sichao-api') || CLOUD_FALLBACK_DEFAULT).replace(/\/+$/, ''); }
+    try { return String(override?.cloudApi || localStorage.getItem('zbot-cloud-api') || CLOUD_FALLBACK_DEFAULT).replace(/\/+$/, ''); }
     catch { return CLOUD_FALLBACK_DEFAULT; }
   })();
-  if (cloudApi && !isPrivateHostUrl(endpoint)) {
+  if (cloudApi && !cfg.accountId && !isPrivateHostUrl(endpoint)) {
     try {
       const proxyRes = await nativePostJson(
-        `${cloudApi}/api/byok/chat`,
+        `${cloudApi}/api/ai/chat`,
         { 'X-User-Api-Key': apiKey, 'X-User-Base-Url': cfg.baseUrl || '', 'X-User-Model': model },
         { messages, temperature: 0.3 },
         55000
@@ -488,11 +659,13 @@ export async function complete(messages, override) {
         throw new Error(formatHttpApiError(proxyRes.data.status || proxyRes.status, { error: proxyRes.data.error }, model));
       }
     } catch (pErr) {
-      if (pErr?.message && /401|402|403|404|429|密钥|余额|模型/.test(pErr.message)) throw pErr;
-      throw new Error(`无法连接接口（${endpoint}）：${directErr}；云端中转失败：${pErr?.name === 'AbortError' ? '超时' : (pErr?.message || '网络不可用')}`);
+      if (pErr?.message && /401|402|403|404|429|额度|授权|模型/.test(pErr.message)) throw pErr;
+      throw new Error(`无法连接模型服务：${directErr}`);
     }
   }
-  throw new Error(`无法连接接口（${endpoint}）：${directErr}。请检查网络与接口地址。`);
+  const netErr = new Error(`网络波动，暂时未能连上模型服务（已自动重试 3 次）：${directErr}`);
+  netErr.isNetworkError = true;
+  throw netErr;
 }
 
 export function explainText(quote, context = '') {
@@ -516,12 +689,12 @@ export function testAi(override) {
 export async function transcribeAudio(base64, mimeType = 'audio/mp4') {
   const cfg = getAiConfig();
   if (!cfg.apiKey) {
-    const err = new Error('尚未配置密钥');
+    const err = new Error('尚未连接 AI 账号');
     err.code = 'NO_KEY';
     throw err;
   }
   const base = String(cfg.baseUrl || '').replace(/\/+$/, '');
-  if (!/^https?:\/\//i.test(base)) throw new Error('接口地址需要以 http:// 或 https:// 开头');
+  if (!/^https?:\/\//i.test(base)) throw new Error('语音服务暂不可用');
   const bin = atob(base64);
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);

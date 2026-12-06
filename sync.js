@@ -1,13 +1,11 @@
-// Zone 5.0 云端账号与跨端实时同步引擎（手机 Android APK ↔ 电脑 Web 端双向无冲突合并）
-// 同步范围：Bot 列表与人设/形态、群聊、所有 Bot 对话消息与卡片、插件挂载、定时任务、长久知识库、阅读卡片堆
-// 隐私边界：用户自有 AI API Key 仅保存在本机设备，绝不自动上传至云端
-
 import { nativeGetJson, nativePostJson } from './ai.js';
+import { CLOUD_API } from './app-config.js';
 
 const SESSION_KEY = 'zone-cloud-account-v1';
 const DELETED_KEY = 'zone-sync-deleted-v1';
-const CLOUD_API_KEY = 'zone-sichao-api';
-const DEFAULT_CLOUD_API = 'https://sichao-v2-server.onrender.com';
+const CLOUD_API_KEY = 'zbot-cloud-api';
+const LOCAL_OTP_KEY = 'zbot-local-otp-v1';
+const DEFAULT_CLOUD_API = CLOUD_API;
 
 export function getCloudApi() {
   try {
@@ -48,12 +46,12 @@ function safeJson(key, fallback) {
 
 function deviceLabel() {
   const native = !!(window.Capacitor?.isNativePlatform?.());
-  if (native) return 'Android 手机端';
+  if (native) return 'Android';
   const ua = navigator.userAgent || '';
-  if (/Mac/i.test(ua)) return 'Mac 电脑端';
-  if (/Windows/i.test(ua)) return 'Windows 电脑端';
-  if (/Android|iPhone|iPad/i.test(ua)) return '移动浏览器';
-  return '电脑网页端';
+  if (/Mac/i.test(ua)) return 'Mac';
+  if (/Windows/i.test(ua)) return 'Windows';
+  if (/Android|iPhone|iPad/i.test(ua)) return 'Mobile Web';
+  return 'Desktop Web';
 }
 
 export function getCloudSession() {
@@ -73,6 +71,105 @@ function saveCloudSession(next) {
   } catch {}
 }
 
+export async function sendEmailCode({ apiBase, email } = {}) {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    return { ok: false, error: 'INVALID_EMAIL' };
+  }
+  const base = String(apiBase ?? getCloudApi() ?? '').trim().replace(/\/+$/, '');
+  if (base) {
+    try {
+      const r = await nativePostJson(`${base}/api/auth/email/send-code`, {}, { email: cleanEmail }, 15000);
+      if (r.ok && r.data?.ok) {
+        try { sessionStorage.removeItem(LOCAL_OTP_KEY); } catch {}
+        return {
+          ok: true,
+          mode: 'cloud',
+          email: cleanEmail,
+          devCode: String(r.data.dev_code || ''),
+          expiresIn: Number(r.data.expires_in || 600)
+        };
+      }
+    } catch {}
+  }
+  const rand = new Uint32Array(1);
+  crypto.getRandomValues(rand);
+  const code = String(100000 + (rand[0] % 900000));
+  try {
+    sessionStorage.setItem(LOCAL_OTP_KEY, JSON.stringify({
+      email: cleanEmail,
+      code,
+      expiresAt: Date.now() + 10 * 60 * 1000
+    }));
+  } catch {}
+  return { ok: true, mode: 'local', email: cleanEmail, localCode: code, expiresIn: 600 };
+}
+
+export async function verifyEmailCode({ apiBase, email, code } = {}) {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const digits = String(code || '').replace(/\D+/g, '');
+  if (!cleanEmail || digits.length !== 6) {
+    return { ok: false, error: 'INVALID_CODE' };
+  }
+  const base = String(apiBase ?? getCloudApi() ?? '').trim().replace(/\/+$/, '');
+  let localRec = null;
+  try { localRec = JSON.parse(sessionStorage.getItem(LOCAL_OTP_KEY) || 'null'); } catch {}
+  if (base && (!localRec || localRec.email !== cleanEmail)) {
+    try {
+      const r = await nativePostJson(`${base}/api/auth/email/verify-code`, {}, {
+        email: cleanEmail,
+        code: digits,
+        device_name: deviceLabel()
+      }, 20000);
+      if (!r.ok || !r.data?.ok || !r.data?.token) {
+        return { ok: false, error: r.data?.detail || r.data?.error || 'INVALID_CODE' };
+      }
+      const sess = {
+        token: r.data.token,
+        user: r.data.user,
+        servers: Array.isArray(r.data.servers) ? r.data.servers : [],
+        revision: Number(r.data.revision || 0),
+        devicesCount: Number(r.data.devices_count || 1),
+        lastSyncAt: Date.now()
+      };
+      saveCloudSession(sess);
+      return { ok: true, session: sess, servers: sess.servers };
+    } catch (err) {
+      return { ok: false, error: err?.message || 'NETWORK_ERROR' };
+    }
+  }
+  if (!localRec || localRec.email !== cleanEmail || Date.now() > Number(localRec.expiresAt || 0) || localRec.code !== digits) {
+    return { ok: false, error: 'INVALID_CODE' };
+  }
+  try { sessionStorage.removeItem(LOCAL_OTP_KEY); } catch {}
+  const sess = {
+    token: `local-${Date.now().toString(36)}`,
+    localOnly: true,
+    user: { account: cleanEmail, displayName: cleanEmail.split('@')[0] },
+    servers: [],
+    revision: 0,
+    devicesCount: 1,
+    lastSyncAt: Date.now()
+  };
+  saveCloudSession(sess);
+  return { ok: true, session: sess, servers: [] };
+}
+
+export async function listCompanionServers({ apiBase } = {}) {
+  const sess = getCloudSession();
+  const base = String(apiBase ?? getCloudApi() ?? '').trim().replace(/\/+$/, '');
+  if (!base || !sess?.token || sess.localOnly) return [];
+  try {
+    const r = await nativeGetJson(`${base}/api/companion/list`, { Authorization: `Bearer ${sess.token}` }, 10000);
+    if (r.ok && Array.isArray(r.data?.servers)) {
+      const next = { ...sess, servers: r.data.servers };
+      saveCloudSession(next);
+      return r.data.servers;
+    }
+  } catch {}
+  return Array.isArray(sess?.servers) ? sess.servers : [];
+}
+
 export function recordSyncDeletion(bucket, id) {
   if (!bucket || !id) return;
   const cur = safeJson(DELETED_KEY, {});
@@ -90,10 +187,10 @@ function slimThreadForSync(t) {
     const slimAtts = m.attachments.map(a => {
       if (!a || typeof a !== 'object') return a;
       if (a.kind === 'image' && String(a.dataUrl || '').length > 24000) {
-        return { kind: 'image', name: a.name || '照片.jpg', syncedStub: true };
+        return { kind: 'image', name: a.name || 'photo.jpg', syncedStub: true };
       }
       if (a.kind === 'video') {
-        return { kind: 'video', name: a.name || '视频.mp4', durationSec: a.durationSec || 0, syncedStub: true };
+        return { kind: 'video', name: a.name || 'video.mp4', durationSec: a.durationSec || 0, syncedStub: true };
       }
       if (a.kind === 'file' && String(a.text || '').length > 4000) {
         return { ...a, text: String(a.text).slice(0, 4000) };
@@ -147,7 +244,7 @@ export function applyMergedSyncSnapshot(state) {
 
 export async function cloudAuthRegister({ apiBase, account, password, displayName = '' }) {
   const base = String(apiBase || '').replace(/\/+$/, '');
-  if (!base) return { ok: false, error: '未配置云端同步服务地址' };
+  if (!base) return { ok: false, error: '未配置云端同步服务' };
   const r = await nativePostJson(`${base}/api/auth/register`, {}, {
     account: String(account || '').trim(),
     password: String(password || ''),
@@ -170,7 +267,7 @@ export async function cloudAuthRegister({ apiBase, account, password, displayNam
 
 export async function cloudAuthLogin({ apiBase, account, password }) {
   const base = String(apiBase || '').replace(/\/+$/, '');
-  if (!base) return { ok: false, error: '未配置云端同步服务地址' };
+  if (!base) return { ok: false, error: '未配置云端同步服务' };
   const r = await nativePostJson(`${base}/api/auth/login`, {}, {
     account: String(account || '').trim(),
     password: String(password || ''),
@@ -194,7 +291,7 @@ export async function cloudAuthLogout({ apiBase } = {}) {
   const sess = getCloudSession();
   const base = String(apiBase || '').replace(/\/+$/, '');
   saveCloudSession(null);
-  if (sess?.token && base) {
+  if (sess?.token && !sess.localOnly && base) {
     try {
       await nativePostJson(`${base}/api/auth/logout`, { Authorization: `Bearer ${sess.token}` }, {}, 10000);
     } catch {}
@@ -205,7 +302,7 @@ export async function cloudAuthLogout({ apiBase } = {}) {
 export async function syncNow({ apiBase, onApplied } = {}) {
   const sess = getCloudSession();
   const base = String(apiBase || '').replace(/\/+$/, '');
-  if (!sess?.token || !base) return { ok: false, skipped: true };
+  if (!sess?.token || sess.localOnly || !base) return { ok: false, skipped: true };
   if (syncInFlight) return syncInFlight;
   syncInFlight = (async () => {
     try {
@@ -245,7 +342,7 @@ export async function syncNow({ apiBase, onApplied } = {}) {
 export async function pollSyncDelta({ apiBase, onApplied } = {}) {
   const sess = getCloudSession();
   const base = String(apiBase || '').replace(/\/+$/, '');
-  if (!sess?.token || !base || syncInFlight) return { ok: false, skipped: true };
+  if (!sess?.token || sess.localOnly || !base || syncInFlight) return { ok: false, skipped: true };
   try {
     const r = await nativeGetJson(
       `${base}/api/sync/state?since_revision=${encodeURIComponent(String(sess.revision || 0))}`,
@@ -268,7 +365,8 @@ export async function pollSyncDelta({ apiBase, onApplied } = {}) {
 }
 
 export function scheduleCloudSync({ apiBase, onApplied, delayMs = 1100 } = {}) {
-  if (!isCloudSignedIn()) return;
+  const sess = getCloudSession();
+  if (!sess?.token || sess.localOnly) return;
   clearTimeout(syncDebounceTimer);
   syncDebounceTimer = setTimeout(() => {
     syncNow({ apiBase, onApplied }).catch(() => {});

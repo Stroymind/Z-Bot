@@ -1,5 +1,3 @@
-// 合规「AI 找书 · 自动入库」：支持用户自定义 OPDS 个人书源（Calibre/Kavita/Standard Ebooks 等）+ 合法公开公版书库（Project Gutenberg / Gutendex）
-// 静息时零网络请求，仅在用户主动说出「帮我找《…》」或配置书源后才发起检索。
 
 const OPDS_KEY = 'zone-opds-url';
 
@@ -15,10 +13,10 @@ export function setOpdsUrl(url) {
   return clean;
 }
 
-async function fetchWithTimeout(url, ms = 16000) {
+async function fetchWithTimeout(url, ms = 16000, headers = undefined, method = 'GET', body = undefined) {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), ms);
-  try { return await fetch(url, { signal: ctrl.signal }); }
+  try { return await fetch(url, { method, headers, body, signal: ctrl.signal }); }
   finally { clearTimeout(t); }
 }
 
@@ -77,9 +75,47 @@ async function searchPublicDomain(query) {
   return null;
 }
 
-export async function findAndFetchBook(query) {
+async function searchAndDownloadZlib(bridgeBase, bridgeToken, query) {
+  const base = String(bridgeBase || '').replace(/\/+$/, '');
+  if (!base) return null;
+  const headers = bridgeToken ? { Authorization: `Bearer ${bridgeToken}` } : {};
+  const sRes = await fetchWithTimeout(`${base}/zlib/search?q=${encodeURIComponent(query)}&ext=epub`, 32000, headers).catch(() => null);
+  if (!sRes || !sRes.ok) return null;
+  const sData = await sRes.json().catch(() => null);
+  const items = Array.isArray(sData?.items) ? sData.items : [];
+  if (!items.length) return null;
+  const pick = items.find(b => /epub/i.test(String(b.extension || b.format || ''))) || items[0];
+  const rawId = pick.id && pick.hash ? `${pick.id}:${pick.hash}` : String(pick.id || pick.book_id || '');
+  if (!rawId) return null;
+  const dRes = await fetchWithTimeout(`${base}/zlib/download`, 95000, {
+    'Content-Type': 'application/json',
+    ...headers
+  }, 'POST', JSON.stringify({ id: rawId })).catch(() => null);
+  if (!dRes || !dRes.ok) return null;
+  const blob = await dRes.blob();
+  const hdrName = dRes.headers.get('X-Book-Filename');
+  const title = String(pick.title || query).trim();
+  const ext = String(pick.extension || pick.format || 'epub').toLowerCase().replace(/^\./, '') || 'epub';
+  const fileName = hdrName ? decodeURIComponent(hdrName) : `${title.replace(/[\\/:*?"<>|]/g, '_')}.${ext}`;
+  return {
+    found: true,
+    title,
+    author: String(pick.author || pick.authors || ''),
+    ext,
+    source: 'Z-Library 本机书库',
+    blob,
+    fileName
+  };
+}
+
+export async function findAndFetchBook(query, opts = {}) {
   const q = String(query || '').trim().replace(/[《》「」『』“”"']/g, '').trim();
   if (!q) throw new Error('请告诉我你想找的书名');
+  const bridgeBase = opts.bridgeBase || (typeof location !== 'undefined' && (location.search.includes('desktop=1') || location.port === '8787') ? `${location.origin}/v1` : '');
+  if (bridgeBase) {
+    const zHit = await searchAndDownloadZlib(bridgeBase, opts.bridgeToken || '', q);
+    if (zHit) return zHit;
+  }
   let hit = null;
   const opds = getOpdsUrl();
   if (opds) hit = await searchOpds(opds, q);

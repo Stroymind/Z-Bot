@@ -22,6 +22,7 @@
 </script>
 <link rel="stylesheet" href="fonts/fonts.css">
 <link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="desktop.css">
 <script src="vendor/jszip.min.js"></script>
 <script src="vendor/epub.min.js"></script>
 </head>
@@ -49,29 +50,34 @@
             </div>
           </div>
           <div id="import-status" class="status hidden"></div>
-          <section id="zone-agent-hub" class="agent-hub" aria-label="Zbot 智能体中枢">
+          <section id="zone-agent-hub" class="agent-hub" aria-label="Zbot">
             <div class="agent-top-acts">
-              <button id="btn-hub-profile" class="agent-avatar-btn" type="button" aria-label="账号、API 用量与设置" title="用量与设置">Z</button>
-              <button id="btn-hub-newbot" class="agent-icon-btn" type="button" aria-label="新建 Bot" title="新建 Bot">
+              <button id="btn-hub-profile" class="agent-avatar-btn" type="button" data-i18n-aria="hub.profileAria" data-i18n-title="hub.profileAria" aria-label="账号与设置" title="账号与设置">Z</button>
+              <button id="btn-hub-newbot" class="agent-icon-btn" type="button" data-i18n-aria="hub.newBotAria" data-i18n-title="hub.newBotAria" aria-label="新建机器人" title="新建机器人">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
               </button>
             </div>
             <div class="agent-hero">
-              <button id="zone-hero-card" class="agent-hero-card" type="button" aria-label="进入主 Bot 对话">
+              <button id="zone-hero-card" class="agent-hero-card hidden" type="button" data-i18n-aria="hub.heroAria" aria-label="进入对话">
                 <span id="zone-hero-glyph" class="agent-orb-glyph" aria-hidden="true"></span>
-                <span id="zone-hero-name" class="agent-hero-name">Zbot</span>
+                <span id="zone-hero-name" class="agent-hero-name hidden"></span>
               </button>
+              <div id="zone-empty-bots" class="agent-empty-bots hidden" aria-live="polite">
+                <div id="zone-empty-cluster" class="agent-empty-cluster" aria-hidden="true"></div>
+                <p class="agent-empty-title" data-i18n="hub.empty.title">还没有助手</p>
+                <p class="agent-empty-sub" data-i18n="hub.empty.sub">轻点右上角「+」创建你的第一个助手</p>
+              </div>
             </div>
             <div id="zone-live-card" class="agent-live hidden" aria-live="polite"></div>
-            <div id="zone-bot-roster" class="bot-roster hidden" aria-label="Bot 对话列表"></div>
-            <div id="zone-microapp-strip" class="agent-apps hidden" aria-label="我的微应用"></div>
-            <div class="agent-bottom-bar" aria-label="快捷入口">
-              <button id="btn-hub-plugins" class="agent-icon-btn" type="button" aria-label="插件与定时任务" title="插件与定时任务">
+            <div id="zone-bot-roster" class="bot-roster hidden" aria-label="Bot list"></div>
+            <div id="zone-microapp-strip" class="agent-apps hidden" aria-label="Apps"></div>
+            <div class="agent-bottom-bar" aria-label="Shortcuts">
+              <button id="btn-hub-plugins" class="agent-icon-btn" type="button" data-i18n-aria="hub.pluginsAria" data-i18n-title="hub.pluginsAria" aria-label="插件与定时任务" title="插件与定时任务">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="2"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="2"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="2"/><path d="M16.75 13.75v6M13.75 16.75h6"/></svg>
               </button>
               <label class="agent-search-pill">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.4"/><path d="M20 20l-4.3-4.3"/></svg>
-                <input id="zone-bot-search" type="search" placeholder="搜索" autocomplete="off" aria-label="搜索 Bot 或对话">
+                <input id="zone-bot-search" type="search" data-i18n-placeholder="hub.search" placeholder="搜索" autocomplete="off" aria-label="Search">
               </label>
             </div>
           </section>
@@ -159,37 +165,24 @@
     <header class="rbar top">
       <button id="btn-back" class="icon" type="button" aria-label="返回"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
       <div id="r-title" class="rtitle"></div>
-      <button id="btn-bm" class="icon star" type="button" aria-label="书签" title="书签">☆</button>
+      <span class="rbar-spacer" aria-hidden="true"></span>
     </header>
     <footer class="rbar bottom">
       <div class="progress-row"><span id="r-pos"></span><input id="r-slider" type="range" min="0" max="1000" value="0"><span id="r-pct">0%</span></div>
       <div class="btn-row">
         <button id="btn-toc" type="button"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span>目录</span></button>
-        <button id="btn-reader-voice" type="button"><svg viewBox="0 0 24 24"><path d="M5 12v0M9 8v8M12 5v14M15 8v8M19 12v0"/></svg><span>说一句</span></button>
-        <button id="btn-aa" type="button"><span class="aa">Aa</span><span>排版</span></button>
+        <button id="btn-reader-cmd" type="button"><svg viewBox="0 0 24 24"><path d="M5 17l6-5-6-5M12 18h7"/></svg><span>指令</span></button>
       </div>
     </footer>
-    <div id="settings" class="sheet hidden"></div>
+    <div id="settings" class="sheet hidden" hidden></div>
   </div>
   <div id="loading" class="loading hidden">正在打开…</div>
-  <div id="select-bar" class="selectbar hidden">
-    <div class="select-actions">
-      <button id="btn-hl" type="button">划线</button>
-      <button id="btn-note" type="button">想法</button>
-      <button id="btn-ai" type="button">问 AI</button>
-    </div>
-  </div>
   <div id="panel" class="panel hidden">
     <div class="panel-backdrop" id="panel-backdrop"></div>
-    <div class="panel-sheet" role="dialog" aria-modal="true" aria-label="阅读索引">
+    <div class="panel-sheet" role="dialog" aria-modal="true" aria-label="目录">
       <div class="panel-grip" id="panel-grip" aria-hidden="true"></div>
       <div class="panel-head">
-        <div id="panel-tabs" class="panel-tabs" role="tablist" aria-label="阅读索引">
-          <button type="button" data-ptab="toc" role="tab" class="on" aria-selected="true">目录</button>
-          <button type="button" data-ptab="bms" role="tab" aria-selected="false">书签</button>
-          <button type="button" data-ptab="hls" role="tab" aria-selected="false">划线</button>
-        </div>
-        <span id="panel-title" class="sr">目录</span>
+        <span id="panel-title">目录</span>
       </div>
       <div id="panel-body"></div>
     </div>
@@ -247,23 +240,6 @@
     </div>
   </div>
 </div>
-<div id="settings-mask" class="note-mask hidden">
-  <form id="ai-settings" class="note-dialog">
-    <h3>模型与密钥</h3>
-    <p class="desk-note">支持国内外主流接口，密钥仅保存在本机。点下方服务商一键填入地址：</p>
-    <div id="ai-presets" class="ai-preset-chips" aria-label="快捷服务商预设"></div>
-    <label class="field">接口地址<input id="ai-base" type="text" inputmode="url" placeholder="https://api.deepseek.com/v1" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-    <label class="field">模型<input id="ai-model" type="text" placeholder="deepseek-chat" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-    <label class="field">密钥<input id="ai-key" type="password" autocomplete="off" placeholder="粘贴 API Key（只保存在本机）"></label>
-    <p id="ai-settings-status" class="desk-note"></p>
-    <div class="note-actions">
-      <button type="button" id="ai-settings-clear">清除密钥</button>
-      <button type="button" id="ai-settings-test">测试</button>
-      <button type="button" id="ai-settings-cancel">关闭</button>
-      <button type="submit" class="btn primary">保存</button>
-    </div>
-  </form>
-</div>
 <div id="intent-mask" class="intent-mask hidden">
   <div id="intent-sheet" class="intent-sheet" role="dialog" aria-modal="true" aria-label="空间与操作">
     <div class="intent-grip" aria-hidden="true"></div>
@@ -281,10 +257,7 @@
       </button>
       <button id="btn-intent-search" class="menu-item omni-mid" data-for="shelf knowledge graph" role="menuitem" type="button">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.2"/><path d="M19.5 19.5l-4-4"/></svg>
-        <span class="menu-label">搜索、导入或直接说话…</span>
-      </button>
-      <button id="intent-mic" class="omni-mic" type="button" aria-label="语音指令" title="直接说话">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="4" width="6" height="10" rx="3"/><path d="M6.5 11.5a5.5 5.5 0 0 0 11 0M12 17v3.2M9 20.2h6"/></svg>
+        <span class="menu-label">搜索书库、笔记或输入指令…</span>
       </button>
     </div>
     <div class="intent-foot" role="menu" aria-label="偏好">
@@ -326,13 +299,15 @@
   </article>
 </div>
 <div id="command-mask" class="command-mask hidden">
-  <div id="command-bar" class="command-bar" role="dialog" aria-modal="true" aria-label="自然指令与语音控制">
+  <div id="command-bar" class="command-bar" role="dialog" aria-modal="true" aria-label="自然指令控制">
     <form id="command-form" class="command-form">
-      <button id="cmd-mic" class="cmd-mic" type="button" aria-label="开始或停止语音输入" aria-pressed="false">
-        <span class="cmd-wave" aria-hidden="true"><i></i><i></i><i></i></span>
+      <button id="cmd-add" class="cmd-add" type="button" aria-label="导入书籍或新建笔记" title="导入 / 新建">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
       </button>
-      <input id="cmd-input" type="text" placeholder="说一句即可，如「把第2行划线」「探索星海」" aria-label="输入或说出指令" autocomplete="off" enterkeyhint="go">
-      <button id="cmd-wake" class="cmd-wake" type="button" aria-pressed="false" title="开启后可直接说「Zbot…」唤醒">唤醒</button>
+      <input id="cmd-input" type="text" placeholder="输入指令，如「开墨水屏」「找《三体》」「导出」" aria-label="输入指令" autocomplete="off" enterkeyhint="go">
+      <button id="cmd-send" class="cmd-send" type="submit" aria-label="执行指令" title="执行">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+      </button>
     </form>
   </div>
 </div>
@@ -340,20 +315,70 @@
   <svg viewBox="0 0 24 24" width="16" height="16"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M7 7l1 12a1 1 0 0 0 1 .9h6a1 1 0 0 0 1-.9l1-12"/></svg>
   <span id="drag-trash-label">拖到这里移除</span>
 </div>
-<div id="auth-gate" class="auth-gate hidden" role="dialog" aria-modal="true" aria-labelledby="auth-title">
-  <div class="auth-portal" id="auth-portal" tabindex="0" role="button" aria-label="轻触进入 Zbot">
-    <div class="auth-ring" aria-hidden="true"></div>
-    <div class="auth-mark" aria-hidden="true">
-      <svg viewBox="0 0 100 100" width="76" height="76" style="display:block">
-        <rect x="0" y="0" width="100" height="100" rx="23" fill="#0A0A0C" stroke="none"/>
-        <rect x="27.2" y="36.2" width="18.2" height="27.6" rx="6.6" fill="none" stroke="#F6F6F9" stroke-width="3.4"/>
-        <rect x="54.6" y="36.2" width="18.2" height="27.6" rx="6.6" fill="none" stroke="#F6F6F9" stroke-width="3.4"/>
-      </svg>
+<div id="auth-gate" class="auth-gate zg hidden" role="dialog" aria-modal="true" aria-labelledby="auth-title">
+  <div class="auth-portal gate-model-wrap" id="auth-portal" tabindex="0">
+    <div class="zg-topbar">
+      <div class="zg-top-left">
+        <button type="button" id="gate-back-lang" class="zg-back hidden" aria-label="Back">‹</button>
+        <button type="button" id="gate-otp-back" class="zg-back hidden" aria-label="Back">‹</button>
+        <button type="button" id="gate-back-acct" class="zg-back hidden" aria-label="Back">‹</button>
+      </div>
+      <span id="gate-acct-badge" class="zg-badge hidden"></span>
+      <div class="zg-progress hidden" aria-hidden="true">
+        <i id="gate-dot-0" class="on"></i><i id="gate-sep-1" class="hidden"></i><i id="gate-dot-1" class="hidden"></i><i id="gate-dot-2"></i>
+      </div>
     </div>
-    <h2 id="auth-title" class="auth-title">Zbot</h2>
-    <p class="auth-whisper">个人移动端智能体 · 轻触进入</p>
+    <div class="zg-hero" id="zg-hero" aria-hidden="true"></div>
+
+    <div id="gate-step-lang" class="gate-stage zg-stage">
+      <h2 id="auth-title" class="zg-title" data-i18n="gate.lang.title">选择语言</h2>
+      <p class="zg-sub" data-i18n="gate.lang.sub">之后可随时在设置中切换</p>
+      <div id="gate-lang-list" class="zg-group" role="radiogroup" aria-label="Language">
+        <button type="button" class="zg-radio" data-pick-lang="zh-CN" role="radio" aria-checked="false"><strong>简体中文</strong><span class="zg-dot"></span></button>
+        <button type="button" class="zg-radio" data-pick-lang="en" role="radio" aria-checked="false"><strong>English</strong><span class="zg-dot"></span></button>
+      </div>
+      <div class="zg-actions">
+        <button type="button" id="gate-lang-next" class="zg-primary" data-i18n="gate.lang.next">继续</button>
+      </div>
+    </div>
+
+    <div id="gate-step-account" class="gate-stage zg-stage hidden">
+      <div id="gate-email-box" class="zg-email-flow">
+        <h2 class="zg-title" data-i18n="gate.acct.title">登录 Zbot</h2>
+        <p class="zg-sub" data-i18n="gate.acct.sub">输入邮箱，验证后即可同步你的助手、对话与记忆</p>
+        <div class="zg-single-field">
+          <input id="gate-acct-email" type="email" inputmode="email" data-i18n-placeholder="gate.acct.emailPlaceholder" placeholder="输入邮箱地址" autocomplete="email" autocapitalize="off" spellcheck="false">
+        </div>
+        <p id="gate-acct-err" class="zg-err hidden"></p>
+        <div class="zg-actions zg-single-actions">
+          <button type="button" id="gate-acct-submit" class="zg-primary" data-i18n="gate.acct.continueBtn">继续</button>
+          <button type="button" id="gate-acct-skip" class="zg-link-quiet" data-i18n="gate.acct.skipDevice">在这台设备上直接使用</button>
+        </div>
+      </div>
+      <div id="gate-otp-box" class="zg-email-flow hidden">
+        <h2 class="zg-title" data-i18n="gate.acct.codeTitle">输入验证码</h2>
+        <p id="gate-otp-sub" class="zg-sub"></p>
+        <button type="button" id="gate-otp-hint" class="zg-otp-hint hidden"></button>
+        <div class="zg-single-field">
+          <input id="gate-acct-otp" class="zg-otp-inp" type="text" inputmode="numeric" maxlength="6" placeholder="000000" autocomplete="one-time-code">
+        </div>
+        <p id="gate-otp-err" class="zg-err hidden"></p>
+        <div class="zg-actions zg-single-actions">
+          <button type="button" id="gate-otp-submit" class="zg-primary" data-i18n="gate.acct.verifyBtn">验证并继续</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="gate-step-ai" class="gate-stage zg-stage hidden">
+      <h2 id="gate-ai-title" class="zg-title zg-welcome-h" data-i18n="gate.ai.title">导入订阅额度</h2>
+      <p id="gate-ai-sub" class="zg-sub" data-i18n="gate.ai.sub">一键启用已登录订阅并选择默认模型后即可开始使用。</p>
+      <div class="zg-welcome-stack">
+        <div id="gate-ai-list" class="zg-panel"></div>
+      </div>
+      <p id="gate-ai-err" class="zg-err hidden"></p>
+      <button type="button" id="gate-ai-save" class="zg-primary sr-gate-btn" data-i18n="gate.ai.continue" disabled>继续</button>
+    </div>
   </div>
-  <p class="auth-pledge">本机加密存储 · 隐私归你所有</p>
 </div>
 <div id="confirm-mask" class="confirm-mask hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
   <div class="confirm-sheet">
@@ -379,7 +404,7 @@
       </button>
       <button id="btn-chat-botmeta" class="bot-chat-who" type="button" title="查看资料">
         <span id="chat-head-av" class="bot-chat-av" aria-hidden="true"></span>
-        <span id="chat-head-name" class="bot-chat-name">Zbot</span>
+        <span id="chat-head-name" class="bot-chat-name hidden"></span>
       </button>
     </div>
     <div class="bot-chat-right">
@@ -397,13 +422,9 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.2-4.2"/></svg>
       <span>聊天搜索</span>
     </button>
-    <button type="button" class="chat-more-item" data-cm-act="share" role="menuitem">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4M8 8l4-4 4 4"/><path d="M5 14v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></svg>
-      <span>分享为模板…</span>
-    </button>
     <button type="button" class="chat-more-item danger" data-cm-act="clear" role="menuitem">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>
-      <span>删除</span>
+      <span>清空对话</span>
     </button>
   </div>
   <div id="zone-chat-find" class="chat-find-bar hidden">
@@ -413,16 +434,19 @@
   </div>
   <div id="zone-chat-plugins-bar" class="bot-mounted-bar hidden" aria-label="当前 Bot 已加载插件"></div>
   <div id="zone-chat-messages" class="bot-chat-messages" aria-live="polite"></div>
+  <div id="zone-chat-queue" class="bot-chat-queue hidden" aria-live="polite"></div>
   <div id="zone-chat-attachments" class="chat-att-strip hidden" aria-label="待发送附件"></div>
+  <div id="zone-self-drive-bar" class="self-drive-bar hidden" role="status" aria-live="polite">
+    <span class="self-drive-dot" aria-hidden="true"></span>
+    <span id="zone-self-drive-text" class="self-drive-text"></span>
+    <button id="btn-self-drive-stop" class="self-drive-stop" type="button">停止</button>
+  </div>
   <form id="zone-chat-form" class="bot-chat-foot">
     <div class="agent-capsule">
       <button id="btn-chat-plugins" class="chat-plus-btn" type="button" aria-label="添加照片、视频、文件或插件" title="照片 · 视频 · 文件 · 插件">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
       </button>
-      <input id="zone-chat-input" type="text" placeholder="发消息，或直接说话…" autocomplete="off" enterkeyhint="send" aria-label="发消息给 Bot">
-      <button id="zone-chat-mic" class="agent-mic" type="button" aria-label="语音输入" title="直接说话">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="4" width="6" height="10" rx="3"/><path d="M6.5 11.5a5.5 5.5 0 0 0 11 0M12 17v3.2M9 20.2h6"/></svg>
-      </button>
+      <textarea id="zone-chat-input" rows="1" placeholder="发消息…" autocomplete="off" enterkeyhint="send" aria-label="发消息给 Bot"></textarea>
       <button id="zone-chat-send" class="chat-send-btn" type="submit" aria-label="发送消息" title="发送">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
       </button>

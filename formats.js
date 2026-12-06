@@ -1,12 +1,8 @@
-// 全格式本地解析引擎：MOBI / AZW / AZW3 / DOCX / Markdown / 网页文章 URL
-// 100% 端侧本地解析，不上传任何用户文件。
-
 import { decodeText, htmlToPlain } from './engines.js';
 
 function u16(view, off) { return view.getUint16(off, false); }
 function u32(view, off) { return view.getUint32(off, false); }
 
-// PalmDOC LZ77 解压（MOBI / PRC / 非加密 AZW3 通用）
 function decompressPalmDoc(bytes) {
   const out = [];
   let i = 0;
@@ -32,6 +28,98 @@ function decompressPalmDoc(bytes) {
     }
   }
   return new Uint8Array(out);
+}
+
+function createHuffCdicDecoder(records, huffIdx, huffCount) {
+  if (!huffCount || huffIdx <= 0 || huffIdx + huffCount > records.length) return null;
+  const huff = records[huffIdx];
+  if (!huff || huff.length < 24 || readAscii(huff, 0, 4) !== 'HUFF') return null;
+  const hv = new DataView(huff.buffer, huff.byteOffset, huff.byteLength);
+  const off1 = u32(hv, 8);
+  const off2 = u32(hv, 12);
+  if (off1 + 1024 > huff.length || off2 + 256 > huff.length) return null;
+
+  const shl32 = (val, shift) => (shift >= 32 ? 0n : (BigInt(val >>> 0) << BigInt(shift)));
+  const dict1 = new Array(256);
+  for (let i = 0; i < 256; i++) {
+    const v = u32(hv, off1 + i * 4);
+    const codelen = v & 0x1f;
+    const term = !!(v & 0x80);
+    const maxRaw = v >>> 8;
+    const maxcode = codelen > 0 ? (shl32(maxRaw + 1, 32 - codelen) - 1n) : 0n;
+    dict1[i] = { codelen, term, maxcode };
+  }
+
+  const mincodes = new Array(33).fill(0n);
+  const maxcodes = new Array(33).fill(0n);
+  for (let len = 1; len <= 32; len++) {
+    const baseIdx = off2 + (len - 1) * 8;
+    const mn = u32(hv, baseIdx);
+    const mx = u32(hv, baseIdx + 4);
+    mincodes[len] = shl32(mn, 32 - len);
+    maxcodes[len] = shl32(mx + 1, 32 - len) - 1n;
+  }
+
+  const phrases = [];
+  for (let k = 1; k < huffCount; k++) {
+    const cdic = records[huffIdx + k];
+    if (!cdic || cdic.length < 16 || readAscii(cdic, 0, 4) !== 'CDIC') continue;
+    const cv = new DataView(cdic.buffer, cdic.byteOffset, cdic.byteLength);
+    const numEntries = u32(cv, 8);
+    const codeLen = u32(cv, 12);
+    const n = Math.min(numEntries - phrases.length, 1 << codeLen);
+    for (let j = 0; j < n && 16 + j * 2 + 2 <= cdic.length; j++) {
+      const off = u16(cv, 16 + j * 2);
+      if (16 + off + 2 > cdic.length) { phrases.push({ bytes: new Uint8Array(0), final: true }); continue; }
+      const blen = u16(cv, 16 + off);
+      const slen = blen & 0x7fff;
+      const slice = cdic.subarray(18 + off, Math.min(cdic.length, 18 + off + slen));
+      phrases.push({ bytes: slice, final: !!(blen & 0x8000) });
+    }
+  }
+
+  const peek32 = (data, bitPos) => {
+    const byteIdx = bitPos >>> 3;
+    const bitOff = bitPos & 7;
+    let acc = 0n;
+    for (let k = 0; k < 5; k++) {
+      const b = byteIdx + k < data.length ? BigInt(data[byteIdx + k]) : 0n;
+      acc = (acc << 8n) | b;
+    }
+    return (acc >> BigInt(8 - bitOff)) & 0xffffffffn;
+  };
+
+  const unpack = (data, depth = 0) => {
+    if (depth > 32) return new Uint8Array(0);
+    const out = [];
+    let bitsLeft = data.length * 8;
+    let bitPos = 0;
+    while (bitsLeft > 0) {
+      const v = peek32(data, bitPos);
+      const top8 = Number((v >> 24n) & 0xffn);
+      let { codelen, term, maxcode } = dict1[top8];
+      if (!codelen) break;
+      if (!term) {
+        while (codelen < 32 && v < mincodes[codelen]) codelen++;
+        maxcode = maxcodes[codelen];
+      }
+      if (bitsLeft < codelen) break;
+      const r = Number((maxcode - v) >> BigInt(32 - codelen));
+      const entry = phrases[r];
+      if (!entry) break;
+      if (!entry.final) {
+        entry.bytes = unpack(entry.bytes, depth + 1);
+        entry.final = true;
+      }
+      const eb = entry.bytes;
+      for (let m = 0; m < eb.length; m++) out.push(eb[m]);
+      bitPos += codelen;
+      bitsLeft -= codelen;
+    }
+    return new Uint8Array(out);
+  };
+
+  return unpack;
 }
 
 function trimTrailingEntries(buf, flags) {
@@ -68,42 +156,24 @@ function readAscii(bytes, start, len) {
   return s;
 }
 
-export async function parseMobi(blob) {
-  const buf = await blob.arrayBuffer();
-  const bytes = new Uint8Array(buf);
-  if (bytes.length < 86) throw new Error('文件太小，不是有效的 MOBI/AZW3');
-  const view = new DataView(buf);
-  const ident = readAscii(bytes, 60, 8);
-  if (ident !== 'BOOKMOBI' && ident !== 'TEXtREAd') {
-    throw new Error('不支持的电子书文件头（' + (ident || '未知') + '）');
-  }
-  const numRecords = u16(view, 76);
-  if (numRecords < 2) throw new Error('MOBI 记录为空');
-  const offsets = [];
-  for (let i = 0; i < numRecords; i++) {
-    offsets.push(u32(view, 78 + i * 8));
-  }
-  const r0Start = offsets[0];
-  const r0End = offsets[1] || bytes.length;
-  const r0 = bytes.subarray(r0Start, r0End);
-  const r0v = new DataView(buf, r0Start, r0End - r0Start);
-
+function decodeMobiSection(records, headerRecIdx, fallbackTitle) {
+  const r0 = records[headerRecIdx];
+  if (!r0 || r0.length < 16) return null;
+  const r0v = new DataView(r0.buffer, r0.byteOffset, r0.byteLength);
   const compression = u16(r0v, 0);
   const textRecordCount = u16(r0v, 8);
   const encryption = u16(r0v, 12);
   if (encryption !== 0) {
-    const err = new Error('这本书受 Kindle DRM 加密保护，无法直接打开');
+    const err = new Error('DRM_PROTECTED');
     err.code = 'DRM';
     throw err;
   }
-  if (compression !== 1 && compression !== 2) {
-    throw new Error('暂不支持 HUFF/CDIC 压缩的 MOBI，请转换为 EPUB 或无压缩 MOBI');
-  }
-
-  let title = readAscii(bytes, 0, 32).replace(/_/g, ' ').trim();
+  let title = fallbackTitle;
   let author = '';
   let encoding = 65001;
   let extraFlags = 0;
+  let huffIdx = 0;
+  let huffCount = 0;
 
   if (r0.length >= 132 && readAscii(r0, 16, 4) === 'MOBI') {
     const mobiHeaderLen = u32(r0v, 20);
@@ -112,6 +182,10 @@ export async function parseMobi(blob) {
     const fullNameLen = u32(r0v, 88);
     if (fullNameOff > 0 && fullNameLen > 0 && fullNameOff + fullNameLen <= r0.length) {
       title = decodeText(r0.subarray(fullNameOff, fullNameOff + fullNameLen)).trim() || title;
+    }
+    if (r0.length >= 120) {
+      huffIdx = u32(r0v, 112);
+      huffCount = u32(r0v, 116);
     }
     const exthFlags = u32(r0v, 128);
     if (mobiHeaderLen >= 228 && r0.length >= 244) {
@@ -135,17 +209,26 @@ export async function parseMobi(blob) {
     }
   }
 
+  let huffUnpack = null;
+  if (compression === 17480) {
+    huffUnpack = createHuffCdicDecoder(records, headerRecIdx + huffIdx, huffCount);
+    if (!huffUnpack) return null;
+  } else if (compression !== 1 && compression !== 2) {
+    return null;
+  }
+
   const chunks = [];
-  const maxRec = Math.min(numRecords - 1, textRecordCount);
+  const maxRec = Math.min(records.length - 1 - headerRecIdx, textRecordCount);
   for (let i = 1; i <= maxRec; i++) {
-    const start = offsets[i];
-    const end = i + 1 < numRecords ? offsets[i + 1] : bytes.length;
-    if (end <= start) continue;
-    let rec = bytes.subarray(start, end);
+    let rec = records[headerRecIdx + i];
+    if (!rec || !rec.length) continue;
     if (extraFlags) rec = trimTrailingEntries(rec, extraFlags);
-    chunks.push(compression === 2 ? decompressPalmDoc(rec) : rec);
+    if (compression === 2) chunks.push(decompressPalmDoc(rec));
+    else if (compression === 17480) chunks.push(huffUnpack(rec));
+    else chunks.push(rec);
   }
   const totalLen = chunks.reduce((s, c) => s + c.length, 0);
+  if (!totalLen) return null;
   const merged = new Uint8Array(totalLen);
   let pos = 0;
   for (const c of chunks) { merged.set(c, pos); pos += c.length; }
@@ -154,14 +237,18 @@ export async function parseMobi(blob) {
   if (encoding === 1252) {
     try { raw = new TextDecoder('windows-1252', { fatal: false }).decode(merged); }
     catch { raw = decodeText(merged); }
+  } else if (encoding === 936) {
+    try { raw = new TextDecoder('gb18030', { fatal: false }).decode(merged); }
+    catch { raw = decodeText(merged); }
   } else {
     raw = decodeText(merged);
   }
-  const parsed = /<(?:html|body|p|div|br|h[1-6]|mbp:pagebreak)\b/i.test(raw)
-    ? htmlToPlain(raw.replace(/<mbp:pagebreak\s*\/?>/gi, '\n\n'))
-    : { title: '', author: '', text: raw };
+  const cleanedRaw = raw.replace(/<mbp:pagebreak\s*\/?>/gi, '\n\n');
+  const parsed = /<(?:html|body|p|div|br|h[1-6]|section|article|span)\b/i.test(cleanedRaw)
+    ? htmlToPlain(cleanedRaw)
+    : { title: '', author: '', text: cleanedRaw };
   const text = (parsed.text || '').trim();
-  if (!text) throw new Error('未能从 MOBI/AZW3 中提取到正文');
+  if (!text) return null;
   return {
     title: title || parsed.title || '',
     author: author || parsed.author || '',
@@ -169,11 +256,102 @@ export async function parseMobi(blob) {
   };
 }
 
+export async function parseMobi(blob) {
+  const buf = await blob.arrayBuffer();
+  const bytes = new Uint8Array(buf);
+  if (bytes.length < 86) throw new Error('Invalid MOBI/AZW3 file');
+  const view = new DataView(buf);
+  const ident = readAscii(bytes, 60, 8);
+  if (ident !== 'BOOKMOBI' && ident !== 'TEXtREAd') {
+    throw new Error('Unsupported ebook header (' + (ident || 'unknown') + ')');
+  }
+  const numRecords = u16(view, 76);
+  if (numRecords < 2) throw new Error('Empty MOBI record table');
+  const offsets = [];
+  for (let i = 0; i < numRecords; i++) {
+    offsets.push(u32(view, 78 + i * 8));
+  }
+  const records = [];
+  for (let i = 0; i < numRecords; i++) {
+    const s = offsets[i];
+    const e = i + 1 < numRecords ? offsets[i + 1] : bytes.length;
+    records.push(e > s && s < bytes.length ? bytes.subarray(s, Math.min(bytes.length, e)) : new Uint8Array(0));
+  }
+
+  const fallbackTitle = readAscii(bytes, 0, 32).replace(/_/g, ' ').trim();
+  const headerIndices = [0];
+  for (let i = 1; i < records.length - 1; i++) {
+    if (records[i].length >= 8 && readAscii(records[i], 0, 8) === 'BOUNDARY') {
+      headerIndices.push(i + 1);
+    }
+  }
+
+  let best = null;
+  let drmHit = null;
+  for (const idx of headerIndices) {
+    try {
+      const candidate = decodeMobiSection(records, idx, fallbackTitle);
+      if (candidate && (!best || candidate.text.length >= best.text.length)) {
+        best = candidate;
+      }
+    } catch (e) {
+      if (e?.code === 'DRM') drmHit = e;
+    }
+  }
+  if (best) return best;
+  if (drmHit) {
+    const err = new Error('This Kindle book is DRM-encrypted and cannot be opened directly.');
+    err.code = 'DRM';
+    throw err;
+  }
+  throw new Error('Could not extract readable text from MOBI/AZW3');
+}
+
+export async function parseFb2(blob) {
+  const raw = decodeText(await blob.arrayBuffer());
+  const doc = new DOMParser().parseFromString(raw, 'application/xml');
+  const root = doc.querySelector('parsererror') ? new DOMParser().parseFromString(raw, 'text/html') : doc;
+  const title = (root.querySelector('book-title')?.textContent || '').trim();
+  const firstName = (root.querySelector('author first-name')?.textContent || '').trim();
+  const lastName = (root.querySelector('author last-name')?.textContent || '').trim();
+  const author = [firstName, lastName].filter(Boolean).join(' ').trim();
+  const lines = [];
+  for (const el of root.querySelectorAll('body title, body subtitle, body p, body v')) {
+    const t = (el.textContent || '').replace(/\s+/g, ' ').trim();
+    if (!t) continue;
+    if (el.tagName.toLowerCase() === 'title') lines.push('\n' + t + '\n');
+    else lines.push(t);
+  }
+  const text = lines.join('\n\n').replace(/\n{3,}/g, '\n\n').trim();
+  if (!text) throw new Error('Empty FB2 book');
+  return { title, author, text };
+}
+
+export async function parseRtf(blob) {
+  const raw = decodeText(await blob.arrayBuffer());
+  const cleaned = raw
+    .replace(/\\par[d]?\b/g, '\n')
+    .replace(/\\line\b/g, '\n')
+    .replace(/\\'([0-9a-fA-F]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+    .replace(/\\u(-?\d+)\??/g, (_, code) => {
+      const n = Number(code);
+      return String.fromCodePoint(n < 0 ? n + 65536 : n);
+    })
+    .replace(/\{\\(?:fonttbl|colortbl|stylesheet|info|pict)[\s\S]*?\}/g, '')
+    .replace(/\\[a-zA-Z]+-?\d*\s?/g, '')
+    .replace(/[{}]/g, '')
+    .replace(/\r\n?/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  if (!cleaned) throw new Error('Empty RTF document');
+  return { title: '', author: '', text: cleaned };
+}
+
 export async function parseDocx(blob) {
-  if (!window.JSZip) throw new Error('缺少 ZIP 解压组件');
+  if (!window.JSZip) throw new Error('JSZip unavailable');
   const zip = await window.JSZip.loadAsync(blob);
   const docXml = await zip.file('word/document.xml')?.async('string');
-  if (!docXml) throw new Error('DOCX 缺少 word/document.xml 正文');
+  if (!docXml) throw new Error('DOCX missing word/document.xml');
   const doc = new DOMParser().parseFromString(docXml, 'application/xml');
   const paras = [...doc.getElementsByTagName('w:p')];
   const lines = [];
@@ -192,7 +370,7 @@ export async function parseDocx(blob) {
     author = cdoc.getElementsByTagName('dc:creator')[0]?.textContent?.trim() || '';
   }
   const text = lines.join('\n\n').replace(/\n{3,}/g, '\n\n').trim();
-  if (!text) throw new Error('DOCX 文档里没有可读文字');
+  if (!text) throw new Error('Empty DOCX document');
   return { title, author, text };
 }
 
@@ -209,16 +387,18 @@ export async function parseMarkdown(blob) {
     .replace(/(\*\*|__|\*|_|~~|`)/g, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
-  if (!text) throw new Error('Markdown 文件内容为空');
+  if (!text) throw new Error('Empty Markdown file');
   return { title, author: '', text };
 }
 
-// 疑难 EPUB 兜底：若 epub.js 无法解析某本非加密 EPUB，直接用 JSZip 按阅读顺序提取全文
 export async function extractEpubFallback(blob) {
-  if (!window.JSZip) throw new Error('缺少 ZIP 解压组件');
+  if (!window.JSZip) throw new Error('JSZip unavailable');
   const zip = await window.JSZip.loadAsync(blob);
   const containerXml = await zip.file('META-INF/container.xml')?.async('string');
-  const opfPath = containerXml?.match(/full-path=["']([^"']+)["']/)?.[1];
+  let opfPath = containerXml?.match(/full-path=["']([^"']+)["']/)?.[1] || '';
+  if (!opfPath || !zip.file(opfPath)) {
+    opfPath = Object.keys(zip.files).find(k => /\.opf$/i.test(k) && !zip.files[k].dir) || '';
+  }
   let title = '', author = '';
   const orderedPaths = [];
   if (opfPath && zip.file(opfPath)) {
@@ -234,22 +414,30 @@ export async function extractEpubFallback(blob) {
     });
     opfDoc.querySelectorAll('spine > itemref').forEach(r => {
       const href = manifest.get(r.getAttribute('idref'));
-      if (href) orderedPaths.push(opfDir + decodeURIComponent(href));
+      if (href) {
+        let dec = href;
+        try { dec = decodeURIComponent(href); } catch {}
+        orderedPaths.push(opfDir + dec.split('#')[0]);
+      }
     });
   }
+  const lowerLookup = new Map();
+  for (const k of Object.keys(zip.files)) {
+    if (!zip.files[k].dir) lowerLookup.set(k.toLowerCase(), zip.files[k]);
+  }
   const files = orderedPaths.length
-    ? orderedPaths.map(p => zip.file(p)).filter(Boolean)
+    ? orderedPaths.map(p => zip.file(p) || lowerLookup.get(p.toLowerCase())).filter(Boolean)
     : Object.keys(zip.files).filter(k => /\.x?html?$/i.test(k) && !zip.files[k].dir).sort().map(k => zip.file(k));
   const sections = [];
   for (const f of files) {
     try {
-      const raw = await f.async('string');
+      const raw = decodeText(await f.async('uint8array'));
       const parsed = htmlToPlain(raw);
-      if (parsed.text && parsed.text.trim().length > 10) sections.push(parsed.text.trim());
+      if (parsed.text && parsed.text.trim().length > 4) sections.push(parsed.text.trim());
     } catch {}
   }
   const text = sections.join('\n\n').trim();
-  if (!text) throw new Error('未能从 EPUB 中提取到可读正文');
+  if (!text) throw new Error('Could not extract readable chapters from EPUB');
   return { title, author, text };
 }
 
@@ -263,54 +451,49 @@ export async function parseSubtitle(blob) {
     if (clean) lines.push(clean);
   }
   const text = lines.join('\n\n').trim();
-  if (!text) throw new Error('字幕文件里没有可读文字');
-  return { title: '', author: '字幕逐字稿', text };
+  if (!text) throw new Error('Empty subtitle file');
+  return { title: '', author: '', text };
 }
 
 export async function fetchArticleUrl(rawUrl) {
   const url = String(rawUrl || '').trim();
-  if (!/^https?:\/\//i.test(url)) throw new Error('请输入以 http:// 或 https:// 开头的文章链接');
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 18000);
-  let res;
-  try {
-    res = await fetch(url, { signal: ctrl.signal });
-  } catch (e) {
-    throw new Error(e?.name === 'AbortError' ? '网页打开超时' : '无法直接抓取该网页（目标站点可能限制跨站访问）');
-  } finally {
-    clearTimeout(timer);
+  if (!/^https?:\/\//i.test(url)) throw new Error('Invalid article URL');
+  let html = '';
+  const localBridge = typeof location !== 'undefined' && (location.search.includes('desktop=1') || location.port === '8787') ? `${location.origin}/v1` : '';
+  if (localBridge) {
+    try {
+      const br = await fetch(`${localBridge}/fetch-url`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url })
+      });
+      const jd = await br.json().catch(() => null);
+      if (br.ok && jd?.ok && jd.html) html = String(jd.html);
+    } catch {}
   }
-  if (!res.ok) throw new Error('网页返回错误（' + res.status + '）');
-  const html = await res.text();
+  if (!html) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 18000);
+    let res;
+    try {
+      res = await fetch(url, { signal: ctrl.signal });
+    } catch (e) {
+      throw new Error(e?.name === 'AbortError' ? 'Request timed out' : 'Unable to fetch web article directly');
+    } finally {
+      clearTimeout(timer);
+    }
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    html = await res.text();
+  }
   const parsed = htmlToPlain(html);
   const host = (() => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; } })();
-  // 提取图文小册子 HTML（保留文章图片与段落结构）
-  const doc = new DOMParser().parseFromString(html, 'text/html');
-  doc.querySelectorAll('script, style, nav, footer, header, aside, iframe, noscript, svg').forEach(n => n.remove());
-  const root = doc.querySelector('article, main, [role="main"]') || doc.body;
-  const parts = [];
-  let imgCount = 0;
-  if (parsed.title) parts.push(`<h1>${parsed.title.replace(/</g, '&lt;')}</h1>`);
-  for (const el of root?.querySelectorAll('h1,h2,h3,p,blockquote,img,figure') || []) {
-    if (el.tagName === 'IMG') {
-      const rawSrc = el.getAttribute('data-src') || el.getAttribute('src') || '';
-      if (!rawSrc || rawSrc.startsWith('data:image/svg')) continue;
-      let abs = rawSrc;
-      try { abs = new URL(rawSrc, url).href; } catch {}
-      parts.push(`<figure><img src="${abs.replace(/"/g, '&quot;')}" alt=""></figure>`);
-      imgCount++;
-    } else if (el.tagName !== 'FIGURE') {
-      const t = (el.textContent || '').replace(/\s+/g, ' ').trim();
-      if (t.length >= 4) parts.push(`<${el.tagName.toLowerCase()}>${t.replace(/</g, '&lt;')}</${el.tagName.toLowerCase()}>`);
-    }
-  }
   if (!parsed.text || parsed.text.trim().length < 20) {
-    if (imgCount === 0) throw new Error('这个链接里没有提取到可读正文');
+    throw new Error('No readable article body found at URL');
   }
   return {
-    title: (parsed.title || host || '图文小册子').trim(),
+    title: (parsed.title || host || 'Article').trim(),
     author: parsed.author || host,
-    text: (parsed.text || '').trim(),
-    richHtml: imgCount > 0 ? parts.join('\n') : ''
+    text: parsed.text.trim(),
+    richHtml: ''
   };
 }

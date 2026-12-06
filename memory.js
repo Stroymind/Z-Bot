@@ -1,7 +1,3 @@
-// Zone 独立长久知识库与记忆引擎（本地存储 + 真实云端同步，完全独立于「阅读器 / 星海」插件）
-// 1) 长久资料与记忆：支持上传文档（MD/TXT/DOCX/JSON/CSV）、导入外部 AI 记忆（ChatGPT/Claude/DeepSeek/Grok）、对话一键存入
-// 2) 真实云端同步：支持 Zone 云端空间同步码（/api/kb/sync）以及用户自有 GitHub 私有 Gist 永久云盘备份
-// 3) 作用域选择（全部 Bot 共享 / 仅指定 Bot），自动按相关性注入所有 Bot 对话与云端多步 Agent
 
 import { nativeGetJson, nativePostJson } from './ai.js';
 
@@ -221,7 +217,8 @@ export function importMemoryText(rawText, { source = '手动录入', scope = 'gl
     facts = extractFactsFromText(raw);
   }
   const existing = listMemories();
-  const seen = new Set(existing.map(m => m.text.trim().toLowerCase()));
+  const targetScope = scope || 'global';
+  const seen = new Set(existing.map(m => `${m.scope || 'global'}::${m.text.trim().toLowerCase()}`));
   let added = 0;
   let skipped = 0;
   const nowMs = Date.now();
@@ -230,7 +227,7 @@ export function importMemoryText(rawText, { source = '手动录入', scope = 'gl
   for (const f of facts) {
     const clean = String(f || '').trim();
     if (clean.length < 3) continue;
-    const key = clean.toLowerCase();
+    const key = `${targetScope}::${clean.toLowerCase()}`;
     if (seen.has(key)) { skipped++; continue; }
     seen.add(key);
     newly.push({
@@ -281,7 +278,6 @@ export async function syncCloudKb(cloudApiBase) {
     ...tombs
   ];
 
-  // 1. 优先：若用户填了 GitHub Token，则同步至用户自己的私有 GitHub Gist（永久云盘，永不丢失）
   if (cfg.githubToken) {
     const ghHeaders = {
       Authorization: `Bearer ${cfg.githubToken}`,
@@ -332,7 +328,6 @@ export async function syncCloudKb(cloudApiBase) {
     return { ok: true, provider: 'GitHub 私有云', count: active.length };
   }
 
-  // 2. 默认：零配置 Zone 云端知识库同步（按个人同步码 SHA-256 隔离）
   const api = String(cloudApiBase || '').replace(/\/+$/, '');
   if (!api) return { ok: false, error: '未配置云端服务地址' };
   const res = await nativePostJson(`${api}/api/kb/sync`, { 'X-Zone-Space-Key': cfg.spaceKey }, { items: payloadItems }, 40000);
@@ -581,7 +576,16 @@ export function openImportMemorySheet({ bots = [], defaultScope = 'global', clou
     };
     const filterInp = mask.querySelector('#kb-filter-inp');
     if (filterInp) {
-      filterInp.oninput = () => { query = filterInp.value; draw(); const el = mask.querySelector('#kb-filter-inp'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } };
+      filterInp.oninput = () => {
+        const caret = typeof filterInp.selectionStart === 'number' ? filterInp.selectionStart : filterInp.value.length;
+        query = filterInp.value;
+        draw();
+        const el = mask.querySelector('#kb-filter-inp');
+        if (el) {
+          el.focus();
+          try { el.setSelectionRange(caret, caret); } catch {}
+        }
+      };
     }
     mask.querySelectorAll('[data-m-del]').forEach(btn => {
       btn.onclick = () => {

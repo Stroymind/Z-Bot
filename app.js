@@ -1,17 +1,27 @@
 import * as pdfjsLib from './vendor/pdf.min.mjs';
 import { db } from './db.js';
-import { importArticleUrl, importBlob, importFiles, parseManifest, applyManifestToLibrary } from './importer.js';
+import { applyI18nToDom, getLang, hasChosenLang, setLang, SUPPORTED_LANGS, t } from './i18n.js';
+import { extractEpubFallback, importArticleUrl, importBlob, importFiles, parseManifest, applyManifestToLibrary } from './importer.js';
 import { findAndFetchBook, getOpdsUrl, setOpdsUrl } from './book-finder.js';
-import { getPhoneUseStatus, openPhoneUseSettings, runPhoneUseTask } from './phone-use.js';
-import { closeMicroApp, consumeLaunchDeepLink, craftMicroApp, isMicroAppOpen, listMicroApps, openMicroApp, pinToDesktop } from './agent-surface.js';
-import { formatToolStepLabel, streamCloudByokAgent, streamDirectByokChat } from './agent-runtime.js';
-import { applyThemePlugin, closeBotStudio, deleteBotById, getActiveBot, getActiveThemePlugin, getBotPlugins, getPrimaryBot, isPluginEnabled, isPluginMountedOnBot, listAutomations, listBots, listGroups, listPlugins, openBotStudio, renderBotSvg, renderGroupAvatarHtml, setActiveBot, startBotLifeEngine, syncToAndroidWidget, toggleBotPlugin, triggerBotMood, updateBotNotify } from './bots.js';
-import { buildEnabledSkillsPrompt, closeConnectAppsView, listAllConnectedMcpPlugins, listConnectedApps, openConnectAppsView } from './connectors.js';
+import { getPhoneUseStatus, isDirectPhoneUseGoal, listInstalledPhoneApps, openPhoneUseSettings, runPhoneUseTask, stopPhoneUse } from './phone-use.js';
+import { closeMicroApp, consumeLaunchDeepLink, craftMicroApp, getPluginBundle, isMicroAppOpen, listMicroApps, openMicroApp, openPluginBundle, pinToDesktop } from './agent-surface.js';
+import { initDesktopWorkspace, isDesktopAppMode } from './desktop.js';
+import { formatToolStepLabel, streamCloudAgent, streamDirectChat } from './agent-runtime.js';
+import { buildSelfAwarenessPrompt, buildToolsInstruction, formatTasksForDisplay, runAutonomousTurn } from './agent-harness.js';
+import { buildSelfDrivePromptBlock, createSelfDriveController } from './self-drive.js';
+import { accountLabel, allModelOptions, configForBinding, connectChatGPT, connectDesktop, connectOpenRouter, completeWebRedirectIfAny, getAccount, getDefaultBinding, hasUsableAccount, listAccounts, providerById, PROVIDERS as AI_PROVIDERS, refreshModels, removeAccount, setDefaultBinding, validateBinding } from './accounts.js';
+import { openAccountsSheet, renderAccountPanel } from './ai-accounts-ui.js';
+import { createDeviceTask, getDeviceTask, resumeInterruptedDeviceTasks, retryDeviceTask, runDeviceTask, TOOLS as DEVICE_TOOLS } from './device-runtime.js';
+import { ensureRuntimeBot, getHost, submitTask as submitHostTask, watchTask as watchHostTask } from './runtime-client.js';
+import { applyAvatarStateToDom, computeToolCallHash, createDurableTask, decideLocalApproval, evaluateLocalToolPolicy, getDurableTask, getHostConnectionState, listDurableTasks, mapTaskStatusToAvatarState, probeHostGateway, registerLocalApproval, runDurableTaskSync, transitionDurableTask, VERIFIED_CAPABILITIES } from './task-engine.js';
+import { applyThemePlugin, closeBotStudio, deleteBotById, EYE_STYLES, getActiveBot, getActiveThemePlugin, getBotPlugins, getPrimaryBot, isPluginEnabled, isPluginMountedOnBot, listAutomations, listBots, listGroups, listPlugins, openBotStudio, renderBotSvg, renderGroupAvatarHtml, setActiveBot, startBotLifeEngine, syncToAndroidWidget, toggleBotPlugin, triggerBotBlink, triggerBotGaze, triggerBotMood, updateBotAi, updateBotNotify } from './bots.js';
+import { openBotImportSheet } from './bot-importer.js';
+import { buildEnabledSkillsPrompt, buildLocalConnectorToolsPrompt, callLocalConnectorTool, closeConnectAppsView, listAllConnectedMcpPlugins, listConnectedApps, openConnectAppsView, saveOAuthConnectionFromDeepLink } from './connectors.js';
 import { buildMemoryContextForBot, closeImportMemorySheet, extractDocFileText, importMemoryText, listMemories, openImportMemorySheet } from './memory.js';
-import { cloudAuthLogin, cloudAuthLogout, cloudAuthRegister, getCloudApi, getCloudSession, isCloudSignedIn, pollSyncDelta, recordSyncDeletion, scheduleCloudSync, setCloudApi, syncNow } from './sync.js';
-import { BookletEngine, EpubEngine, PdfEngine, TxtEngine } from './engines.js';
-import { aiConfigured, complete as aiComplete, fetchLiveBalance, getAiConfig, getAiUsage, getModelPricing, nativePostJson, recordAiUsage, resetAiUsage, setAiBudget, setRechargeBalance } from './ai.js';
-import { settings, saveSettings, applyBodyTheme, applyAppearance, appearancePref, cycleAppearance, applyCustomFontBlob, FONTS, THEMES } from './settings.js';
+import { cloudAuthLogin, cloudAuthLogout, cloudAuthRegister, getCloudApi, getCloudSession, isCloudSignedIn, listCompanionServers, pollSyncDelta, recordSyncDeletion, scheduleCloudSync, sendEmailCode, setCloudApi, syncNow, verifyEmailCode } from './sync.js';
+import { BookletEngine, EpubEngine, ImageEngine, PdfEngine, TxtEngine } from './engines.js';
+import { aiConfigured, complete as aiComplete, fetchLiveBalance, getAiConfig, getAiUsage, getModelPricing, nativePostJson, recordAiUsage, resetAiUsage, saveAiConfig, setAiBudget, setRechargeBalance } from './ai.js';
+import { settings, saveSettings, applyBodyTheme, applyAppearance, appearancePref, setAppearancePref, accentPref, setAccentPref, cycleAppearance, applyCustomFontBlob, FONTS, THEMES } from './settings.js';
 import { isMostlyCjk, translateVisible } from './bilingual.js';
 import { backfillFromBooks, createNote, deleteBookBundle, listNotes, parseTags, syncBook } from './knowledge.js';
 import { addToStack, createStack, defaultStackName, dissolveStack, getStack, listStacks, reconcileStacks, removeFromStacks, renameStack, setStackCollapsed } from './stacks.js';
@@ -23,29 +33,86 @@ const $ = s => document.querySelector(s);
 const coverUrls = new Map();
 const KIND = { highlight: '划线', excerpt: '摘录', copy: '复制', annotation: '批注' };
 
-function toast(msg, ms = 2200, onUndo = null, actionLabel = '撤销') {
+function toast(msg, ms = 2200, _onUndo = null, _actionLabel = '', opts = null) {
+  if (!opts?.isError) return;
   const clean = String(msg || '').trim();
   if (!clean) return;
   const t = $('#toast');
+  if (!t) return;
   t.replaceChildren(document.createTextNode(clean));
-  t.classList.toggle('has-undo', typeof onUndo === 'function');
-  if (typeof onUndo === 'function') {
-    const u = document.createElement('button');
-    u.type = 'button';
-    u.className = 'toast-undo';
-    u.textContent = actionLabel || '撤销';
-    u.onclick = () => { clearTimeout(toast.t); t.classList.add('hidden'); onUndo(); };
-    t.appendChild(u);
-  }
-  t.classList.remove('hidden');
+  t.classList.remove('has-undo', 'hidden');
   clearTimeout(toast.t);
   toast.t = setTimeout(() => t.classList.add('hidden'), ms);
 }
-function haptic(kind = 'light') {
-  // 克制触感：普通点击与操作保持静默，仅在长按浮起拖拽时给一次 10ms 轻触确认
-  if (kind !== 'lift') return;
-  try { navigator.vibrate?.(10); } catch {}
+const HAPTIC_PREF_KEY = 'zone-haptics-enabled';
+let lastHapticAt = 0;
+let lastStreamHapticAt = 0;
+function isHapticsEnabled() {
+  try { return localStorage.getItem(HAPTIC_PREF_KEY) !== '0'; } catch { return true; }
 }
+function setHapticsEnabled(on) {
+  try { localStorage.setItem(HAPTIC_PREF_KEY, on ? '1' : '0'); } catch {}
+  return !!on;
+}
+function haptic(kind = 'light') {
+  if (!isHapticsEnabled()) return;
+  const k = String(kind || 'light').trim();
+  const now = performance.now();
+  if (k === 'tick' || k === 'stream') {
+    if (now - lastStreamHapticAt < 42) return;
+    lastStreamHapticAt = now;
+  } else {
+    if (now - lastHapticAt < 18) return;
+    lastHapticAt = now;
+  }
+  try {
+    if (window.ZoneNativeHaptic?.tick) {
+      window.ZoneNativeHaptic.tick(k);
+      return;
+    }
+  } catch {}
+  try {
+    const ms = (k === 'delete' || k === 'error')
+      ? [0, 8, 40, 12]
+      : k === 'success'
+        ? [0, 8, 42, 12]
+        : (k === 'heavy' || k === 'snap' || k === 'lift')
+          ? 14
+          : k === 'medium'
+            ? 10
+            : 6;
+    navigator.vibrate?.(ms);
+  } catch {}
+}
+(function bindGlobalTactileButtons() {
+  const INTERACTIVE_SEL = 'button:not(:disabled), [role="tab"], [role="switch"], .cb-dot, .cb-shape-btn, .cb-design-btn, .cb-quick-chip, .ios-switch, input[type="checkbox"]';
+  const PRIMARY_COMMIT_SEL = '#zone-chat-send, #bot-f-submit, #btn-self-drive-stop, .primary, .bots-primary';
+  let pressedEl = null;
+
+  const clearPressed = () => {
+    if (pressedEl) {
+      pressedEl.classList.remove('is-pressing');
+      pressedEl = null;
+    }
+  };
+  document.addEventListener('pointerdown', e => {
+    if (e.button != null && e.button !== 0) return;
+    const btn = e.target?.closest?.(INTERACTIVE_SEL);
+    if (!btn || btn.classList.contains('gnode') || btn.closest('#graph-world')) return;
+    clearPressed();
+    pressedEl = btn;
+    btn.classList.add('is-pressing');
+    const isPrimary = btn.matches?.(PRIMARY_COMMIT_SEL);
+    const isDanger = btn.classList.contains('bots-danger') || btn.classList.contains('danger');
+    haptic(isPrimary ? 'medium' : (isDanger ? 'light' : 'tick'));
+  }, { capture: true, passive: true });
+  document.addEventListener('pointerup', clearPressed, { capture: true, passive: true });
+  document.addEventListener('pointercancel', clearPressed, { capture: true, passive: true });
+
+  document.addEventListener('input', e => {
+    if (e.target?.matches?.('input[type="range"]')) haptic('tick');
+  }, { capture: true, passive: true });
+})();
 let newlyImportedOrder = new Map();
 let newlyImportedTimer = null;
 let pendingBotBatchImport = null;
@@ -55,7 +122,10 @@ function markNewlyImported(ids = []) {
   const list = Array.isArray(ids) ? ids.filter(Boolean) : [];
   list.forEach((id, idx) => newlyImportedOrder.set(id, idx));
   if (list.length) {
-    newlyImportedTimer = setTimeout(() => { newlyImportedOrder.clear(); }, 1800);
+    for (let i = 0; i < Math.min(list.length, 4); i++) {
+      setTimeout(() => haptic(i === 0 ? 'medium' : 'light'), i * 85);
+    }
+    newlyImportedTimer = setTimeout(() => { newlyImportedOrder.clear(); }, 2200);
   }
 }
 function hueFor(s) { let h = 0; for (const c of s) h = (h * 31 + c.codePointAt(0)) % 360; return h; }
@@ -81,11 +151,9 @@ async function copyText(text) {
   } catch { return false; }
 }
 
-/* ---------------- 流：整宽列表、手动卡片堆、就地整理 ---------------- */
 const picked = new Set();
 let viewGen = 0;
 const SORTS = ['recent', 'added', 'title'];
-// 搜索时临时展开 / 收起的卡片堆；清空搜索后丢弃，不改保存的收起状态。
 const searchOpen = new Map();
 let lastQuery = '';
 let shelfOrder = [];
@@ -191,7 +259,6 @@ async function deleteBooks(recs, opts = {}) {
   return true;
 }
 
-/* 就地整理：长按一行或从菜单进入；底部浮起操作条 */
 function startPick(id) {
   if (currentPane() !== 'shelf') showPane('shelf');
   pickMode = true;
@@ -330,6 +397,21 @@ async function openBookPeek(book) {
 let activeSwipeClose = null;
 let jiggleStackId = null;
 let pinchMergingCards = false;
+let lastShelfMultiTouchAt = 0;
+const activeDragCleanups = new Set();
+
+function cleanupDragGhosts() {
+  for (const fn of [...activeDragCleanups]) {
+    try { fn(); } catch {}
+  }
+  activeDragCleanups.clear();
+  document.querySelectorAll('.drag-ghost').forEach(n => n.remove());
+  showTrashZone(false, false);
+  const pane = $('#pane-shelf');
+  if (pane) pane.style.overflow = '';
+  document.documentElement.style.touchAction = '';
+}
+
 function closeOpenSwipes() {
   if (typeof activeSwipeClose === 'function') {
     const fn = activeSwipeClose;
@@ -347,37 +429,15 @@ function clearStackJiggle() {
   return true;
 }
 
-/* ---------------- 右缘跨应用吸附阅读把手 + 微信/QQ 公众号式分享 ---------------- */
 const EDGE_DOCK_KEY = 'zone-edge-dock-v1';
-function getEdgeDock() {
-  try { return JSON.parse(localStorage.getItem(EDGE_DOCK_KEY) || 'null'); } catch { return null; }
-}
-function saveEdgeDock(item) {
-  try {
-    if (item) localStorage.setItem(EDGE_DOCK_KEY, JSON.stringify(item));
-    else localStorage.removeItem(EDGE_DOCK_KEY);
-  } catch {}
-}
-function showEdgeDockZone(show, hot = false) {
-  const z = $('#edge-dock-zone');
-  if (!z) return;
-  z.classList.toggle('hidden', !show);
-  z.classList.toggle('hot', !!(show && hot));
-}
-function inRightEdgeZone(x) {
-  return x >= window.innerWidth - 58;
-}
-function showEdgeUndockZone(show, hot = false) {
-  const z = $('#edge-undock-zone');
-  if (!z) return;
-  z.classList.toggle('hidden', !show);
-  z.classList.toggle('hot', !!(show && hot));
-  const sp = z.querySelector('span');
-  if (sp) sp.textContent = hot ? '松手放回原位' : '拖到上方放回原位';
-}
-function inEdgeUndockZone(y) {
-  return y <= 122;
-}
+try { localStorage.removeItem(EDGE_DOCK_KEY); } catch {}
+try { window.Capacitor?.Plugins?.ZoneEdgeDock?.undockItem?.().catch(() => {}); } catch {}
+function getEdgeDock() { return null; }
+function saveEdgeDock() { try { localStorage.removeItem(EDGE_DOCK_KEY); } catch {} }
+function showEdgeDockZone() { $('#edge-dock-zone')?.classList.add('hidden'); }
+function inRightEdgeZone() { return false; }
+function showEdgeUndockZone() { $('#edge-undock-zone')?.classList.add('hidden'); }
+function inEdgeUndockZone() { return false; }
 async function openEdgeDockedItem(item) {
   if (!item?.id) return;
   haptic('light');
@@ -396,139 +456,28 @@ async function openEdgeDockedItem(item) {
     await renderLibrary({ anchor: 'stack:' + item.id, focus: 'stack:' + item.id, reveal: true });
   }
 }
-async function dockToRightEdge(item) {
-  if (!item?.id) return false;
-  const payload = {
-    kind: item.kind === 'stack' ? 'stack' : 'book',
-    id: String(item.id),
-    title: String(item.title || '阅读卡片').trim(),
-    subtitle: String(item.subtitle || '').trim(),
-    dockedAt: Date.now()
-  };
-  saveEdgeDock(payload);
-  renderInAppEdgeDock();
-  haptic('snap');
-  const nativeDock = window.Capacitor?.Plugins?.ZoneEdgeDock;
-  if (nativeDock?.dockItem) {
-    try {
-      const res = await nativeDock.dockItem(payload);
-      if (res && res.systemOverlay === false) {
-        toast(`已吸附「${payload.title}」到右缘 · 开启悬浮窗后退出软件也能随时滑出阅读`, 5200, () => {
-          nativeDock.requestOverlayPermission?.().catch(() => {});
-        }, '开启悬浮');
-        return true;
-      }
-    } catch {}
-  }
-  toast(`已吸附「${payload.title}」到右缘 · 左滑随时阅读，拖到上方放回原位`, 3200);
-  return true;
-}
-async function undockFromRightEdge(silent = false) {
-  const prev = getEdgeDock();
+async function dockToRightEdge() {
   saveEdgeDock(null);
   renderInAppEdgeDock();
-  haptic('medium');
+  return false;
+}
+async function undockFromRightEdge() {
+  saveEdgeDock(null);
+  renderInAppEdgeDock();
   try { await window.Capacitor?.Plugins?.ZoneEdgeDock?.undockItem?.(); } catch {}
-  if (!silent && prev) toast(`已将「${prev.title}」放回原位`, 2200);
   return true;
 }
 async function syncEdgeDockFromNative() {
-  const nativeDock = window.Capacitor?.Plugins?.ZoneEdgeDock;
-  if (!nativeDock?.getDockedItem) { renderInAppEdgeDock(); return; }
-  try {
-    const res = await nativeDock.getDockedItem();
-    if (res?.docked && res.id) {
-      saveEdgeDock({ kind: res.kind || 'book', id: res.id, title: res.title || '阅读卡片', subtitle: res.subtitle || '' });
-    } else if (res && res.docked === false) {
-      saveEdgeDock(null);
-    }
-  } catch {}
+  saveEdgeDock(null);
   renderInAppEdgeDock();
+  try { await window.Capacitor?.Plugins?.ZoneEdgeDock?.undockItem?.(); } catch {}
 }
 function renderInAppEdgeDock() {
   const el = $('#zone-edge-dock');
   if (!el) return;
-  const item = getEdgeDock();
-  if (!item?.id) {
-    el.classList.add('hidden');
-    el.replaceChildren();
-    return;
-  }
-  el.classList.toggle('is-stack', item.kind === 'stack');
-  el.classList.remove('hidden');
-  el.setAttribute('aria-label', `右缘吸附：${item.title}，轻点或左滑继续阅读，拖至顶部放回原位`);
+  el.classList.add('hidden');
   el.replaceChildren();
-  const dot = document.createElement('span');
-  dot.className = 'zone-edge-dock-dot';
-  dot.setAttribute('aria-hidden', 'true');
-  const lbl = document.createElement('span');
-  lbl.className = 'zone-edge-dock-lbl';
-  lbl.textContent = Array.from(String(item.title || '阅读')).slice(0, 5).join('');
-  el.append(dot, lbl);
 }
-(function bindEdgeDockGestures() {
-  const el = $('#zone-edge-dock');
-  if (!el) return;
-  let sx = 0, sy = 0, pid = null, dragging = false, moved = false, overUndock = false, topPct = 44;
-  el.addEventListener('pointerdown', e => {
-    if (e.button != null && e.button !== 0) return;
-    sx = e.clientX; sy = e.clientY; pid = e.pointerId; dragging = false; moved = false; overUndock = false;
-    try { el.setPointerCapture(e.pointerId); } catch {}
-  });
-  el.addEventListener('pointermove', e => {
-    if (pid !== e.pointerId) return;
-    const dx = e.clientX - sx, dy = e.clientY - sy;
-    if (!dragging && Math.hypot(dx, dy) > 10) {
-      dragging = true;
-      moved = true;
-      el.classList.add('dragging');
-      showEdgeUndockZone(true, false);
-    }
-    if (!dragging) return;
-    el.style.transform = `translate3d(${Math.min(18, dx)}px, ${dy}px, 0)`;
-    const hot = inEdgeUndockZone(e.clientY);
-    if (hot !== overUndock) {
-      overUndock = hot;
-      showEdgeUndockZone(true, hot);
-      if (hot) haptic('medium');
-    }
-  });
-  const end = async e => {
-    if (pid !== e.pointerId) return;
-    pid = null;
-    const dx = e.clientX - sx, dy = e.clientY - sy;
-    const wasDragging = dragging;
-    const droppedUndock = wasDragging && e.type === 'pointerup' && (overUndock || inEdgeUndockZone(e.clientY));
-    dragging = false;
-    overUndock = false;
-    el.classList.remove('dragging');
-    el.style.transform = '';
-    showEdgeUndockZone(false, false);
-    const item = getEdgeDock();
-    if (!item) return;
-    if (droppedUndock) {
-      await undockFromRightEdge(false);
-      return;
-    }
-    if (e.type === 'pointerup' && (!moved || (dx < -34 && Math.abs(dy) < 90))) {
-      await openEdgeDockedItem(item);
-      return;
-    }
-    if (wasDragging && e.type === 'pointerup') {
-      topPct = Math.max(14, Math.min(78, Math.round((e.clientY / Math.max(1, window.innerHeight)) * 100)));
-      el.style.top = topPct + '%';
-    }
-  };
-  el.addEventListener('pointerup', end);
-  el.addEventListener('pointercancel', end);
-  el.addEventListener('keydown', e => {
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
-      const item = getEdgeDock();
-      if (item) openEdgeDockedItem(item);
-    }
-  });
-})();
 
 async function extractReadableExcerpt(book, maxChars = 6000) {
   try {
@@ -701,6 +650,7 @@ function bindShelfBook(el, b, stack, swipeBg, wrap) {
     window.removeEventListener('touchmove', preventTouchScroll, { passive: false });
   };
   const endDrag = () => {
+    activeDragCleanups.delete(endDrag);
     dragging = false;
     overTrash = false;
     overEdge = false;
@@ -714,8 +664,11 @@ function bindShelfBook(el, b, stack, swipeBg, wrap) {
     if (pane) pane.style.overflow = '';
     document.documentElement.style.touchAction = '';
     window.removeEventListener('touchmove', preventTouchScroll, { passive: false });
+    window.removeEventListener('pointerup', finish);
+    window.removeEventListener('pointercancel', finish);
   };
   const startLiftDrag = (clientX, clientY, pointerId) => {
+    cleanupDragGhosts();
     closeOpenSwipes();
     dragging = true;
     held = true;
@@ -730,6 +683,7 @@ function bindShelfBook(el, b, stack, swipeBg, wrap) {
     ghost.style.width = rect.width + 'px';
     ghost.style.transform = `translate3d(${rect.left}px, ${rect.top}px, 0) scale(1.03)`;
     document.body.appendChild(ghost);
+    activeDragCleanups.add(endDrag);
     el.classList.add('dragging');
     showTrashZone(true, false);
     showEdgeDockZone(true, false);
@@ -739,6 +693,8 @@ function bindShelfBook(el, b, stack, swipeBg, wrap) {
     haptic('lift');
     try { el.setPointerCapture(pointerId); } catch {}
     window.addEventListener('touchmove', preventTouchScroll, { passive: false });
+    window.addEventListener('pointerup', finish);
+    window.addEventListener('pointercancel', finish);
   };
   el.addEventListener('pointerdown', e => {
     if (e.button != null && e.button !== 0) return;
@@ -748,7 +704,6 @@ function bindShelfBook(el, b, stack, swipeBg, wrap) {
     held = false; swiping = false; dragging = false; dx = 0;
     clearHold();
     if (pickMode) return;
-    // 长按 320ms 浮起卡片：拖到其他卡片叠堆、拖到顶部删除、拖到右缘吸附跨应用阅读
     hold = setTimeout(() => {
       hold = null;
       if (swiping || dragging || pinchMergingCards || pid !== e.pointerId) return;
@@ -770,12 +725,18 @@ function bindShelfBook(el, b, stack, swipeBg, wrap) {
       }
     }
     if (swiping) {
-      dx = Math.max(-168, Math.min(108, mx));
+      dx = Math.max(-148, Math.min(108, mx));
       el.style.transform = `translate3d(${dx}px, 0, 0)`;
       if (swipeBg) {
+        const hot = dx <= -64;
+        const wasHot = swipeBg.classList.contains('hot');
         swipeBg.classList.toggle('show', Math.abs(dx) > 14);
         swipeBg.classList.toggle('dir-right', dx > 14);
         swipeBg.classList.toggle('dir-left', dx < -14);
+        swipeBg.classList.toggle('hot', hot);
+        const hintEl = swipeBg.querySelector('.del-hint');
+        if (hintEl) hintEl.textContent = hot ? '松手确认移除' : '左滑移除';
+        if (hot && !wasHot) haptic('medium');
       }
     } else if (dragging && ghost) {
       const dragDist = Math.hypot(mx, my);
@@ -817,12 +778,11 @@ function bindShelfBook(el, b, stack, swipeBg, wrap) {
       const curDx = dx;
       held = true;
       peekSwipedAt = Date.now();
-      if (up && curDx <= -136) {
+      if (up && curDx <= -64) {
         closeSwipe();
+        haptic('light');
         await deleteBooks([b], { animatedWrap: wrap });
-      } else if (up && curDx <= -42) {
-        snapOpenSwipe();
-      } else if (up && curDx >= 56) {
+      } else if (up && curDx >= 52) {
         closeSwipe();
         haptic('light');
         openBookPeek(b);
@@ -976,34 +936,7 @@ function bookRow(b, stack, i = 0) {
   else side = node('span', 'pct', '');
   const swipeBg = node('div', 'swipe-bg');
   swipeBg.appendChild(node('span', 'swipe-act left-side', '透视'));
-  const rightActs = node('div', 'swipe-right-acts');
-  if (stack) {
-    const outPill = node('button', 'swipe-pill out', '移出');
-    outPill.type = 'button';
-    outPill.onclick = ev => {
-      ev.stopPropagation();
-      closeOpenSwipes();
-      haptic('light');
-      removeFromStacks([b.id]);
-      const still = getStack(stack.id);
-      toast(still ? `已移出「${stack.name}」` : `「${stack.name}」只剩一项，已散开`, 3200, () => {
-        if (getStack(stack.id)) addToStack(stack.id, [b.id]);
-        else createStack(stack.name, stack.bookIds);
-        renderLibrary();
-      });
-      renderLibrary(still ? { anchor: 'stack:' + stack.id, focus: 'stack:' + stack.id } : { anchor: 'book:' + b.id, focus: 'book:' + b.id });
-    };
-    rightActs.appendChild(outPill);
-  }
-  const delPill = node('button', 'swipe-pill del', '删除');
-  delPill.type = 'button';
-  delPill.onclick = async ev => {
-    ev.stopPropagation();
-    closeOpenSwipes();
-    await deleteBooks([b], { animatedWrap: wrap });
-  };
-  rightActs.appendChild(delPill);
-  swipeBg.appendChild(rightActs);
+  swipeBg.appendChild(node('span', 'swipe-act right-side del-hint', '左滑移除'));
   el.append(tick, avatarNode(b), meta, side);
   bindShelfBook(el, b, stack, swipeBg, wrap);
   wrap.append(swipeBg, el);
@@ -1198,6 +1131,7 @@ function bindStackGestures(sec, card, head, actsEl, s, members) {
     window.removeEventListener('touchmove', preventTouch, { passive: false });
   };
   const endDrag = () => {
+    activeDragCleanups.delete(endDrag);
     dragging = false;
     overTrash = false;
     overEdge = false;
@@ -1211,8 +1145,11 @@ function bindStackGestures(sec, card, head, actsEl, s, members) {
     if (pane) pane.style.overflow = '';
     document.documentElement.style.touchAction = '';
     window.removeEventListener('touchmove', preventTouch, { passive: false });
+    window.removeEventListener('pointerup', finish);
+    window.removeEventListener('pointercancel', finish);
   };
   const startLift = (cx, cy, pointerId) => {
+    cleanupDragGhosts();
     closeOpenSwipes();
     dragging = true;
     held = true;
@@ -1227,6 +1164,7 @@ function bindStackGestures(sec, card, head, actsEl, s, members) {
     ghost.style.width = rect.width + 'px';
     ghost.style.transform = `translate3d(${rect.left}px, ${rect.top}px, 0) scale(1.03)`;
     document.body.appendChild(ghost);
+    activeDragCleanups.add(endDrag);
     sec.style.opacity = '.38';
     showTrashZone(true, false);
     showEdgeDockZone(true, false);
@@ -1236,6 +1174,8 @@ function bindStackGestures(sec, card, head, actsEl, s, members) {
     haptic('lift');
     try { head.setPointerCapture(pointerId); } catch {}
     window.addEventListener('touchmove', preventTouch, { passive: false });
+    window.addEventListener('pointerup', finish);
+    window.addEventListener('pointercancel', finish);
   };
   head.addEventListener('pointerdown', e => {
     if (e.button != null && e.button !== 0) return;
@@ -1319,7 +1259,6 @@ function bindStackGestures(sec, card, head, actsEl, s, members) {
       } else if (drop) {
         await mergeShelfTargets(drop, { kind: 'stack', id: s.id, el: sec });
       } else if (up && !didMove) {
-        // 原地长按松手 -> 像删除手机桌面应用/快捷方式一样抖动并露出左上角 × 删除角标
         jiggleStackId = jiggleStackId === s.id ? null : s.id;
         haptic('light');
         await renderLibrary({ anchor: 'stack:' + s.id });
@@ -1430,10 +1369,6 @@ function stackBlock(s, members, shown, open, q) {
       closeStackMenus();
       shareReadingItem({ kind: 'stack', id: s.id });
     });
-    item('吸附右缘随时读', 'stack-dock', () => {
-      closeStackMenus();
-      dockToRightEdge({ kind: 'stack', id: s.id, title: s.name, subtitle: `${members.length} 本` });
-    });
     item('解散', 'stack-ungroup danger', () => {
       closeStackMenus();
       dissolveStackWithUndo(s, members, sec);
@@ -1486,6 +1421,7 @@ function stackBlock(s, members, shown, open, q) {
 }
 
 async function toggleStack(id, open) {
+  cleanupDragGhosts();
   closeStackMenus();
   const sec = findKeyed('data-anchor', 'stack:' + id);
   if (!open && sec && !reduceMotion()) { sec.classList.add('folding'); await wait(170); }
@@ -1516,6 +1452,7 @@ function closeShelfFind() {
 
 async function renderLibrary(opts = {}) {
   if (!opts || opts instanceof Event) opts = {};
+  cleanupDragGhosts();
   const books = await db.all('books');
   const readerOn = isPluginEnabled('reading-cosmos');
   document.documentElement.classList.toggle('plugin-reader-off', !readerOn);
@@ -1664,9 +1601,17 @@ $('#stack-dialog').onsubmit = async e => {
   await renderLibrary({ focus: 'stack:' + s.id, reveal: true });
 };
 
-/* 底部全面屏细线 + 空间横滑 + 统一意图层 */
+const isReaderSpaceActive = () =>
+  document.documentElement.classList.contains('in-bot-reader') ||
+  document.documentElement.classList.contains('legacy-reader-home');
+const isBotModalBlockingReader = () =>
+  ['#auth-gate', '#ai-mask', '#note-mask', '#settings-mask', '#stack-mask', '#intent-mask', '#command-mask', '#peek-mask', '#lib-panel', '#note-editor', '#zone-chat-modal', '#zone-bots-mask', '#zone-profile-mask', '#zone-connect-view']
+    .some(sel => { const el = document.querySelector(sel); return el && !el.classList.contains('hidden'); })
+  || !!document.querySelector('.zg-sheet-mask');
+
 const SPACES = ['shelf', 'knowledge', 'graph'];
 function stepSpace(delta) {
+  if (!isReaderSpaceActive()) return;
   const i = SPACES.indexOf(currentPane());
   const next = SPACES[Math.max(0, Math.min(SPACES.length - 1, i + delta))];
   showPane(next || SPACES[i], { whisper: true });
@@ -1714,64 +1659,122 @@ $('#peek-close')?.addEventListener('click', () => closeBookPeek());
 $('#peek-mask')?.addEventListener('click', e => { if (e.target === e.currentTarget) closeBookPeek(); });
 $('#peek-open')?.addEventListener('click', () => { const id = peekBookId; closeBookPeek(); if (id) openBook(id); });
 
-// 底部呼吸细线：轻点/上滑开意图层，左右滑切换空间，长按直接说指令
 let command = null;
 (function bindSpatialBar() {
   const bar = $('#spatial-bar');
   if (!bar) return;
-  let sx = 0, sy = 0, pid = null, swiped = false, hold = null;
+  let sx = 0, sy = 0, lastStepX = 0, pid = null, swiped = false, hold = null;
   const cancelHold = () => { clearTimeout(hold); hold = null; };
   bar.addEventListener('pointerdown', e => {
-    if (e.button != null && e.button !== 0) return;
-    sx = e.clientX; sy = e.clientY; pid = e.pointerId; swiped = false;
+    if (!isReaderSpaceActive() || e.button != null && e.button !== 0) return;
+    sx = lastStepX = e.clientX; sy = e.clientY; pid = e.pointerId; swiped = false;
     try { bar.setPointerCapture(e.pointerId); } catch {}
     cancelHold();
     hold = setTimeout(() => {
       hold = null;
       swiped = true;
+      haptic('medium');
       command?.openBar({ listen: speechSupported() });
-    }, 460);
+    }, 260);
   });
   bar.addEventListener('pointermove', e => {
-    if (pid !== e.pointerId || !hold) return;
-    if (Math.hypot(e.clientX - sx, e.clientY - sy) > 12) cancelHold();
+    if (!isReaderSpaceActive() || pid !== e.pointerId) return;
+    const dx = e.clientX - sx, dy = e.clientY - sy;
+    if (Math.hypot(dx, dy) > 10) cancelHold();
+    if (dy < -22 && Math.abs(dy) > Math.abs(dx) * 1.15 && !swiped) {
+      swiped = true;
+      haptic('light');
+      closeIntent(false);
+      command?.openBar({ listen: false });
+      return;
+    }
+    const stepDelta = e.clientX - lastStepX;
+    if (Math.abs(stepDelta) >= 40 && Math.abs(dx) > Math.abs(dy) * 1.1) {
+      swiped = true;
+      lastStepX = e.clientX;
+      haptic('light');
+      stepSpace(stepDelta < 0 ? 1 : -1);
+    }
   });
   bar.addEventListener('pointerup', e => {
-    if (pid !== e.pointerId) return;
+    if (!isReaderSpaceActive() || pid !== e.pointerId) return;
     pid = null;
     cancelHold();
     if (swiped) return;
     const dx = e.clientX - sx, dy = e.clientY - sy;
-    if (Math.abs(dx) > 36 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+    if (Math.abs(dx) > 26 && Math.abs(dx) > Math.abs(dy) * 1.15) {
       swiped = true;
+      haptic('light');
       stepSpace(dx < 0 ? 1 : -1);
-    } else if (dy < -24 && Math.abs(dy) > Math.abs(dx)) {
+    } else if (dy < -20 && Math.abs(dy) > Math.abs(dx)) {
       swiped = true;
-      openIntent();
+      haptic('light');
+      command?.openBar({ listen: false });
     }
   });
   bar.addEventListener('pointercancel', () => { pid = null; cancelHold(); });
   bar.onclick = () => {
+    if (!isReaderSpaceActive()) return;
     if (swiped) { swiped = false; return; }
+    haptic('light');
     if (intentOpen()) closeIntent(); else openIntent();
   };
 })();
 
-// 空间手势：流/知识左右横滑切空间、顶部下拉唤出搜索；星海仅在屏幕边缘横滑离开，不冲突画布平移
 (function bindSpatialGestures() {
   const lib = $('#library');
   if (!lib) return;
-  let sx = 0, sy = 0, st = 0, pid = null, atTop = false, edge = false;
+  let sx = 0, sy = 0, st = 0, pid = null, atTop = false, edge = false, lastTouchSpaceAt = 0;
   const blocked = () => pickMode || !lib.classList.contains('active')
-    || ['#auth-gate', '#ai-mask', '#note-mask', '#settings-mask', '#stack-mask', '#intent-mask', '#command-mask', '#peek-mask', '#lib-panel', '#note-editor']
-      .some(sel => { const el = document.querySelector(sel); return el && !el.classList.contains('hidden'); });
+    || !isReaderSpaceActive()
+    || isBotModalBlockingReader();
+  let tsx = 0, tsy = 0, tlx = 0, tly = 0, tst = 0, tActive = false, tEdge = false, tAtTop = false;
+  lib.addEventListener('touchstart', e => {
+    if (e.touches.length !== 1 || blocked()) { tActive = false; return; }
+    const t = e.touches[0];
+    if (e.target.closest('input, textarea, select, #spatial-bar, .stack-menu, .graph-card, .hud-search')) { tActive = false; return; }
+    const pane = currentPane();
+    tEdge = t.clientX <= 36 || t.clientX >= window.innerWidth - 36;
+    if (pane === 'graph' && !tEdge) { tActive = false; return; }
+    if (pane === 'shelf' && !tEdge && e.target.closest('.book')) { tActive = false; return; }
+    tsx = tlx = t.clientX; tsy = tly = t.clientY; tst = Date.now(); tActive = true;
+    const scroller = $('#pane-' + pane);
+    tAtTop = !!(scroller && scroller.scrollTop <= 0);
+  }, { passive: true });
+  lib.addEventListener('touchmove', e => {
+    if (!tActive || e.touches.length !== 1) { tActive = false; return; }
+    tlx = e.touches[0].clientX; tly = e.touches[0].clientY;
+  }, { passive: true });
+  lib.addEventListener('touchend', e => {
+    if (!tActive) return;
+    tActive = false;
+    if (Date.now() - peekSwipedAt < 340 || blocked()) return;
+    const t = e.changedTouches?.[0];
+    const ex = t ? t.clientX : tlx, ey = t ? t.clientY : tly;
+    const dx = ex - tsx, dy = ey - tsy, dt = Date.now() - tst;
+    if (dt > 750) return;
+    const pane = currentPane();
+    const minDx = tEdge ? 34 : 44;
+    if (Math.abs(dx) >= minDx && Math.abs(dx) > Math.abs(dy) * 1.2) {
+      lastTouchSpaceAt = Date.now();
+      haptic('light');
+      stepSpace(dx < 0 ? 1 : -1);
+      return;
+    }
+    if (pane !== 'graph' && tAtTop && dy > 56 && dy > Math.abs(dx) * 1.5) {
+      lastTouchSpaceAt = Date.now();
+      openActiveSearch();
+    }
+  }, { passive: true });
+  lib.addEventListener('touchcancel', () => { tActive = false; }, { passive: true });
   lib.addEventListener('pointerdown', e => {
     if (e.button != null && e.button !== 0) return;
     if (blocked()) return;
-    if (e.target.closest('input, textarea, select, #spatial-bar, .stack-menu, .graph-card, .hud-search, .book, .note-card')) return;
+    if (e.target.closest('input, textarea, select, #spatial-bar, .stack-menu, .graph-card, .hud-search')) return;
     const pane = currentPane();
-    edge = e.clientX <= 28 || e.clientX >= window.innerWidth - 28;
+    edge = e.clientX <= 36 || e.clientX >= window.innerWidth - 36;
     if (pane === 'graph' && !edge) return;
+    if (pane === 'shelf' && !edge && e.target.closest('.book')) return;
     sx = e.clientX; sy = e.clientY; st = Date.now(); pid = e.pointerId;
     const scroller = $('#pane-' + pane);
     atTop = !!(scroller && scroller.scrollTop <= 0);
@@ -1779,13 +1782,15 @@ let command = null;
   lib.addEventListener('pointerup', e => {
     if (pid !== e.pointerId) return;
     pid = null;
-    if (Date.now() - peekSwipedAt < 380) return;
+    if (Date.now() - lastTouchSpaceAt < 380 || Date.now() - peekSwipedAt < 380) return;
     if (blocked()) return;
     const dt = Date.now() - st;
     if (dt > 750) return;
     const dx = e.clientX - sx, dy = e.clientY - sy;
     const pane = currentPane();
-    if (Math.abs(dx) > 56 && Math.abs(dx) > Math.abs(dy) * 1.45) {
+    const minDx = edge ? 34 : 48;
+    if (Math.abs(dx) >= minDx && Math.abs(dx) > Math.abs(dy) * 1.25) {
+      haptic('light');
       stepSpace(dx < 0 ? 1 : -1);
       return;
     }
@@ -1796,9 +1801,6 @@ let command = null;
   lib.addEventListener('pointercancel', () => { pid = null; }, { passive: true });
 })();
 
-// 双指手势：
-// 1) 两根手指分别按住两张不同卡片/卡片堆向内一捏 -> 合并卡片堆
-// 2) 两根手指在同一个折叠卡片堆上「垂直向外拉开」-> 展开卡片堆；在展开的卡片堆内「垂直向内捏合」-> 折叠收拢
 (function bindCardPinchMerge() {
   const pane = $('#pane-shelf');
   if (!pane) return;
@@ -1820,6 +1822,15 @@ let command = null;
     }
     return null;
   };
+  const findStackBetween = (y1, y2) => {
+    const minY = Math.min(y1, y2) - 28;
+    const maxY = Math.max(y1, y2) + 28;
+    for (const stEl of pane.querySelectorAll('.stack[data-stack]')) {
+      const r = stEl.getBoundingClientRect();
+      if (r.bottom >= minY && r.top <= maxY) return stEl;
+    }
+    return null;
+  };
   const resetPairVisual = () => {
     if (pair) {
       for (const t of pair) {
@@ -1835,37 +1846,43 @@ let command = null;
       if (items) items.style.transform = '';
     }
     pair = null; stackGest = null; d0 = 0; lastRatio = 1; readyBuzz = false;
-    setTimeout(() => { pinchMergingCards = false; }, 120);
+    lastShelfMultiTouchAt = Date.now();
+    setTimeout(() => { pinchMergingCards = false; }, 220);
   };
   pane.addEventListener('pointerdown', e => {
-    if (pickMode || currentPane() !== 'shelf') return;
+    if (!isReaderSpaceActive() || isBotModalBlockingReader() || pickMode || currentPane() !== 'shelf') return;
     const target = resolveTarget(e.target);
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY, target });
+    if (pts.size >= 2) {
+      cleanupDragGhosts();
+      lastShelfMultiTouchAt = Date.now();
+      pinchMergingCards = true;
+    }
     if (pts.size === 2) {
       const [p1, p2] = [...pts.values()];
       const t1 = p1.target, t2 = p2.target;
       const sameStack = !!(t1 && t2 && t1.stackId && t1.stackId === t2.stackId);
-      if (sameStack) {
-        const stackEl = t1.el.classList.contains('stack') ? t1.el : t1.stackEl;
-        if (stackEl) {
-          pinchMergingCards = true;
-          const collapsed = stackEl.classList.contains('is-collapsed');
-          stackGest = {
-            mode: collapsed ? 'expand' : 'collapse',
-            stackId: t1.stackId,
-            el: stackEl,
-            dy0: Math.max(12, Math.abs(p1.y - p2.y)),
-            dx0: Math.max(12, Math.abs(p1.x - p2.x)),
-            ready: false
-          };
-          stackEl.classList.add(collapsed ? 'stack-spreading' : 'stack-collapsing');
-          return;
-        }
+      const singleStackTouch = (t1?.stackId && !t2) ? t1 : ((t2?.stackId && !t1) ? t2 : null);
+      const primaryStack = sameStack ? t1 : singleStackTouch;
+      const stackEl = primaryStack
+        ? (primaryStack.el.classList.contains('stack') ? primaryStack.el : primaryStack.stackEl)
+        : ((!t1 && !t2) ? findStackBetween(p1.y, p2.y) : null);
+      if (stackEl) {
+        const collapsed = stackEl.classList.contains('is-collapsed');
+        stackGest = {
+          mode: collapsed ? 'expand' : 'collapse',
+          stackId: stackEl.dataset.stack,
+          el: stackEl,
+          dy0: Math.max(12, Math.abs(p1.y - p2.y)),
+          dx0: Math.max(12, Math.abs(p1.x - p2.x)),
+          ready: false
+        };
+        stackEl.classList.add(collapsed ? 'stack-spreading' : 'stack-collapsing');
+        return;
       }
       const distinct = t1 && t2 && !(t1.kind === t2.kind && t1.id === t2.id)
         && !(t1.kind === 'book' && t2.kind === 'book' && t1.stackId && t1.stackId === t2.stackId);
       if (distinct) {
-        pinchMergingCards = true;
         pair = [t1, t2];
         d0 = Math.max(12, Math.hypot(p1.x - p2.x, p1.y - p2.y));
         lastRatio = 1;
@@ -1880,7 +1897,28 @@ let command = null;
     if (!rec) return;
     rec.x = e.clientX; rec.y = e.clientY;
     if (pts.size < 2) return;
+    lastShelfMultiTouchAt = Date.now();
     const [p1, p2] = [...pts.values()];
+    if (!stackGest && pair) {
+      const d = Math.hypot(p1.x - p2.x, p1.y - p2.y);
+      const collapsedTarget = pair.find(t => t.kind === 'stack' && t.collapsed);
+      if (collapsedTarget && d > d0 * 1.12) {
+        for (const t of pair) {
+          t.el.classList.remove('pinch-merging', 'pinch-merge-ready');
+          t.el.style.transform = '';
+        }
+        pair = null;
+        stackGest = {
+          mode: 'expand',
+          stackId: collapsedTarget.stackId,
+          el: collapsedTarget.el,
+          dy0: Math.max(12, d0 * 0.7),
+          dx0: Math.max(12, Math.abs(p1.x - p2.x)),
+          ready: true
+        };
+        collapsedTarget.el.classList.add('stack-spreading');
+      }
+    }
     if (stackGest) {
       const dy = Math.abs(p1.y - p2.y);
       const dx = Math.abs(p1.x - p2.x);
@@ -1891,13 +1929,13 @@ let command = null;
         const stretch = Math.max(1, Math.min(1.14, 1 + Math.max(0, dyGrow) / 360));
         const card = stackGest.el.querySelector('.stack-card');
         if (card) card.style.transform = `scaleY(${stretch.toFixed(3)})`;
-        stackGest.ready = dyRatio >= 1.24 && dyGrow >= 18 && dyGrow >= dxDelta * 0.75;
+        stackGest.ready = dyRatio >= 1.20 && dyGrow >= 16 && dyGrow >= dxDelta * 0.65;
       } else {
         const dyShrink = stackGest.dy0 - dy;
         const squeeze = Math.max(0.86, Math.min(1, 1 - Math.max(0, dyShrink) / 420));
         const items = stackGest.el.querySelector('.stack-items');
         if (items) items.style.transform = `scaleY(${squeeze.toFixed(3)})`;
-        stackGest.ready = dyRatio <= 0.78 && dyShrink >= 18 && dyShrink >= dxDelta * 0.75;
+        stackGest.ready = dyRatio <= 0.80 && dyShrink >= 16 && dyShrink >= dxDelta * 0.65;
       }
       return;
     }
@@ -1917,20 +1955,27 @@ let command = null;
     const isReady = ratio <= 0.80;
     pair[0].el.classList.toggle('pinch-merge-ready', isReady);
     pair[1].el.classList.toggle('pinch-merge-ready', isReady);
-    if (isReady && !readyBuzz) readyBuzz = true;
+    if (isReady && !readyBuzz) { readyBuzz = true; haptic('light'); }
   }, { passive: true });
   const end = async e => {
     if (!pts.has(e.pointerId)) return;
     pts.delete(e.pointerId);
+    lastShelfMultiTouchAt = Date.now();
     if (pts.size >= 2) return;
     if (stackGest) {
       const done = e.type === 'pointerup' && stackGest.ready;
       const { mode, stackId } = stackGest;
       resetPairVisual();
-      if (done) await toggleStack(stackId, mode === 'expand');
+      if (done) {
+        haptic('medium');
+        await toggleStack(stackId, mode === 'expand');
+      }
       return;
     }
-    if (!pair) return;
+    if (!pair) {
+      resetPairVisual();
+      return;
+    }
     const shouldMerge = e.type === 'pointerup' && lastRatio <= 0.80;
     const chosen = pair;
     resetPairVisual();
@@ -1940,16 +1985,14 @@ let command = null;
   pane.addEventListener('pointercancel', end, { passive: true });
 })();
 
-// Z 轴镜头穿层（Semantic Zoom）：在流 / 知识双指捏合拉远进入更深层（流 -> 知识 -> 星海），双指张开潜入更近层；星海放大到极限自动潜入对应星体笔记
 (function bindSemanticZoom() {
   const lib = $('#library');
   if (!lib) return;
   const pts = new Map();
   let d0 = 0, activePane = null, previewEl = null, previewName = null, lastScale = 1;
-  const blocked = () => pickMode || pinchMergingCards || !lib.classList.contains('active')
-    || (!document.documentElement.classList.contains('in-bot-reader') && !document.documentElement.classList.contains('legacy-reader-home'))
-    || ['#ai-mask', '#note-mask', '#settings-mask', '#stack-mask', '#intent-mask', '#command-mask', '#peek-mask', '#lib-panel', '#note-editor', '#zone-chat-modal']
-      .some(sel => { const el = document.querySelector(sel); return el && !el.classList.contains('hidden'); });
+  const blocked = () => pickMode || pinchMergingCards || (Date.now() - lastShelfMultiTouchAt < 560) || !lib.classList.contains('active')
+    || !isReaderSpaceActive()
+    || isBotModalBlockingReader();
   const span = () => {
     const a = [...pts.values()];
     return a.length >= 2 ? Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y) : 0;
@@ -1969,8 +2012,10 @@ let command = null;
   };
   lib.addEventListener('pointerdown', e => {
     if (blocked() || currentPane() === 'graph') return;
+    if (currentPane() === 'shelf' && e.target?.closest?.('#grid, .stack, .book')) return;
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pts.size === 2) {
+      if (blocked()) { clearPreview(); return; }
       d0 = span() || 1;
       activePane = $('#pane-' + currentPane());
       lastScale = 1;
@@ -1978,6 +2023,7 @@ let command = null;
   }, { passive: true });
   lib.addEventListener('pointermove', e => {
     if (!pts.has(e.pointerId)) return;
+    if (blocked()) { clearPreview(); return; }
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pts.size < 2 || !d0 || !activePane) return;
     const cur = currentPane();
@@ -2006,6 +2052,7 @@ let command = null;
   const end = e => {
     if (!pts.has(e.pointerId)) return;
     pts.delete(e.pointerId);
+    if (blocked()) { clearPreview(); return; }
     if (pts.size >= 2 || !d0) return;
     const target = (lastScale <= 0.82 || lastScale >= 1.22) ? previewName : null;
     clearPreview();
@@ -2014,7 +2061,6 @@ let command = null;
   lib.addEventListener('pointerup', end, { passive: true });
   lib.addEventListener('pointercancel', end, { passive: true });
 
-  // 桌面触控板捏合 / Ctrl+滚轮穿层
   let wheelLock = 0;
   lib.addEventListener('wheel', e => {
     if (!e.ctrlKey || blocked()) return;
@@ -2029,7 +2075,6 @@ let command = null;
   }, { passive: false });
 })();
 
-// 菜单上下键 + 快捷键（Ctrl+K / Alt+左右 / 1-3 / /）
 document.addEventListener('keydown', e => {
   if ((e.altKey && e.code === 'Space') || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'j')) {
     e.preventDefault();
@@ -2052,6 +2097,7 @@ document.addEventListener('keydown', e => {
     return;
   }
   if (!$('#library')?.classList.contains('active') || engine) return;
+  if (!isReaderSpaceActive() || isBotModalBlockingReader()) return;
   if (e.target.closest?.('input, textarea, select')) return;
   const modalUp = ['#ai-mask', '#note-mask', '#settings-mask', '#stack-mask', '#intent-mask', '#command-mask', '#peek-mask', '#lib-panel', '#note-editor']
     .some(sel => { const el = document.querySelector(sel); return el && !el.classList.contains('hidden'); });
@@ -2107,7 +2153,6 @@ $('#file-input').onchange = async e => {
   const files = Array.from(e.target.files || []); e.target.value = '';
   if (!files.length) return;
   try { await navigator.storage?.persist?.(); } catch {}
-  // 自动识别本地字体文件（.ttf / .otf / .woff / .woff2），直接安装并应用为阅读字体
   const fontFiles = files.filter(f => /\.(ttf|otf|woff2?)$/i.test(f.name || ''));
   const bookFiles = files.filter(f => !/\.(ttf|otf|woff2?)$/i.test(f.name || ''));
   if (fontFiles.length) {
@@ -2122,19 +2167,36 @@ $('#file-input').onchange = async e => {
     if (!bookFiles.length) return;
   }
   clearTimeout(importHideTimer);
-  const st = $('#import-status'); st.classList.remove('hidden');
+  const st = $('#import-status');
+  const setImportStage = (txt, busy = true) => {
+    st.classList.remove('hidden');
+    st.classList.toggle('importing', !!busy);
+    st.replaceChildren();
+    if (busy) {
+      const deck = document.createElement('span');
+      deck.className = 'import-deck-anim';
+      deck.setAttribute('aria-hidden', 'true');
+      deck.innerHTML = '<i></i><i></i><i></i>';
+      st.appendChild(deck);
+    }
+    const span = document.createElement('span');
+    span.className = 'import-status-txt';
+    span.textContent = txt;
+    st.appendChild(span);
+  };
+  setImportStage(`正在整理 ${bookFiles.length} 份文件…`, true);
   const onlyManifest = bookFiles.every(f => /\.json$/i.test(f.name));
   if (onlyManifest) {
     let n = 0; for (const f of bookFiles) { try { const m = parseManifest(JSON.parse(await f.text())); if (m) n += await applyManifestToLibrary(m); } catch {} }
-    st.textContent = `已为 ${n} 本书恢复阅读进度。`; renderLibrary(); scheduleImportHide(3600); return;
+    setImportStage(`已为 ${n} 本书恢复阅读进度。`, false); renderLibrary(); scheduleImportHide(3600); return;
   }
-  const res = await importFiles(bookFiles, { pdfjsLib, onStatus: t => (st.textContent = t) });
+  const res = await importFiles(bookFiles, { pdfjsLib, onStatus: t => setImportStage(t, true) });
   let msg = `导入完成：新增 ${res.added} 本`;
   if (res.dup) msg += `，已存在 ${res.dup} 本`;
   if (res.progressApplied) msg += `，恢复进度 ${res.progressApplied} 本`;
   if (res.skipped) msg += `，跳过 ${res.skipped} 个不支持的文件`;
   if (res.fail.length) msg += `\n失败 ${res.fail.length} 个：\n` + res.fail.map(f => `· ${f.title}：${f.reason}`).join('\n');
-  st.textContent = msg;
+  setImportStage(msg, false);
   if (res.addedIds?.length) markNewlyImported(res.addedIds);
   await renderLibrary();
   if (fromBot && res.addedIds?.length) {
@@ -2155,7 +2217,6 @@ $('#file-input').onchange = async e => {
   scheduleImportHide(res.fail.length ? 5200 : 3800);
 };
 
-/* ---------------- 阅读器 ---------------- */
 let engine = null, cur = null, lastState = null, saveTimer = null, snap = null, noteSel = null;
 
 function showView(id) {
@@ -2170,6 +2231,7 @@ async function rememberReading(id) {
   await db.update('books', id, { lastOpened: now });
 }
 async function openBook(id) {
+  cleanupDragGhosts();
   closeBotPluginsSheet();
   closeBotReaderSheet();
   closeProfileSheet();
@@ -2214,37 +2276,79 @@ async function openBook(id) {
   $('#r-title').textContent = rec.title; $('#run-title').textContent = rec.title;
   if (history.state?.reader) history.replaceState({ reader: id }, ''); else history.pushState({ reader: id }, '');
   const el = $('#viewer'); el.innerHTML = '';
-  const Eng = rec.type === 'epub' ? EpubEngine : rec.type === 'pdf' ? PdfEngine : rec.type === 'booklet' ? BookletEngine : TxtEngine;
+  const Eng = rec.type === 'epub' ? EpubEngine : rec.type === 'pdf' ? PdfEngine : rec.type === 'booklet' ? BookletEngine : rec.type === 'image' ? ImageEngine : TxtEngine;
   engine = new Eng(el, rec, onRelocate, pdfjsLib);
-  engine.onIframeTap = (_x, y) => {
-    if (!engine || document.body.classList.contains('selecting')) return;
-    const barsOpen = !$('#bars').classList.contains('hidden');
-    if (barsOpen) { setBars(false); return; }
-    const h = window.innerHeight;
-    if (y >= h * 0.22 && y <= h * 0.78) setBars(true);
+  const wireEngineCallbacks = eng => {
+    eng.onIframeTap = (x, y) => {
+      if (!eng || document.body.classList.contains('selecting') || hasActiveReaderSelection()) return;
+      const barsOpen = !$('#bars').classList.contains('hidden');
+      if (barsOpen) { setBars(false); return; }
+      const r = $('#reader')?.getBoundingClientRect?.() || { left: 0, top: 0, width: window.innerWidth || 390, height: window.innerHeight || 844 };
+      const rx = x - r.left, ry = y - r.top, w = r.width || 390, h = r.height || 844;
+      if (settings.flow === 'scrolled' && settings.writing !== 'vertical-rl' && cur?.type !== 'pdf') {
+        if (ry < h * 0.16) { turn(-1); return; }
+        if (ry > h * 0.84) { turn(1); return; }
+        if (rx >= w * 0.34 && rx <= w * 0.66 && ry >= h * 0.30 && ry <= h * 0.70) setBars(true);
+        return;
+      }
+      const edgeW = Math.min(56, w * 0.14);
+      const lh = !!(eng.isRtl?.() || settings.leftHand);
+      if (rx < edgeW) { turn(lh ? 1 : -1); return; }
+      if (rx > w - edgeW) { turn(lh ? -1 : 1); return; }
+      if (rx >= w * 0.22 && rx <= w * 0.78 && ry >= h * 0.22 && ry <= h * 0.78) { haptic('light'); setBars(true); }
+    };
+    eng.onIframeTurn = dir => {
+      if (!eng || document.body.classList.contains('selecting')) return;
+      haptic('light');
+      turn(dir);
+    };
+    eng.onIframeToc = () => {
+      if (!eng || document.body.classList.contains('selecting')) return;
+      haptic('light');
+      openReaderPanel('toc');
+    };
+    eng.onIframeEscape = () => handleBack();
+    eng.onSelectionChange = () => {
+      const sel = eng.getSelection?.();
+      if (sel?.text) snap = sel;
+    };
+    eng.onLocationsReady = locs => db.update('books', id, { locations: locs });
   };
-  engine.onSelectionChange = () => {
-    const sel = engine.getSelection?.();
-    if (sel?.text) snap = sel;
-  };
+  wireEngineCallbacks(engine);
   document.body.dataset.type = rec.type;
-  engine.onLocationsReady = locs => db.update('books', id, { locations: locs });
-  try { await engine.open(file.blob); }
-  catch (e) {
-    console.error(e);
-    if (gen === viewGen) { toast('打开失败：' + (e.message || e), 4000); closeBook(); }
-    return;
+  try {
+    await engine.open(file.blob);
+  } catch (e) {
+    let recovered = false;
+    if (rec.type === 'epub' && !/版权保护|DRM/i.test(String(e?.message || ''))) {
+      try {
+        try { engine.destroy(); } catch {}
+        el.innerHTML = '';
+        const fb = await extractEpubFallback(await file.blob.arrayBuffer());
+        if (fb?.text) {
+          const txtBlob = new Blob([fb.text], { type: 'text/plain;charset=utf-8' });
+          const fbRec = { ...rec, type: 'txt', pos: rec.pos?.ch != null ? rec.pos : null };
+          engine = new TxtEngine(el, fbRec, onRelocate);
+          wireEngineCallbacks(engine);
+          document.body.dataset.type = 'txt';
+          await engine.open(txtBlob);
+          recovered = true;
+        }
+      } catch {}
+    }
+    if (!recovered) {
+      console.error(e);
+      if (gen === viewGen) { toast('打开失败：' + (e.message || e), 4000, null, '', { isError: true }); closeBook(); }
+      return;
+    }
+  } finally {
+    if (gen === viewGen) $('#loading').classList.add('hidden');
   }
-  finally { if (gen === viewGen) $('#loading').classList.add('hidden'); }
   if (gen !== viewGen) return;
   engine.setHighlights?.(cur.highlights);
   if (rec.pending && engine.current()) { cur.pending = null; await db.update('books', id, r => { delete r.pending; return r; }); }
   updateBmIcon();
   refreshBilingual();
-  if (!localStorage.getItem('rr-hint-select')) {
-    localStorage.setItem('rr-hint-select', '1');
-    setTimeout(() => toast('长按文字可以高亮、复制或保存摘录', 3600), 700);
-  }
 }
 
 let pageEnteredAt = Date.now();
@@ -2318,20 +2422,12 @@ function exitSelect() {
   try { engine?.setSelectMode?.(false); } catch {}
   try { window.getSelection()?.removeAllRanges(); } catch {}
 }
-function enterSelect(x, y) {
-  if (!engine) return;
-  document.body.classList.add('selecting');
-  setBars(false);
-  closeReaderPanel();
-  $('#settings').classList.add('hidden');
-  $('#select-bar').classList.remove('hidden');
-  engine.setSelectMode?.(true);
-  if (x != null) engine.selectAt?.(x, y);
-  const sel = engine.getSelection?.();
-  snap = sel || null;
+function enterSelect() {
+  return;
 }
 let closing = null;
 function closeBook() {
+  cleanupDragGhosts();
   if (closing) return closing;
   closing = (async () => {
     viewGen++;
@@ -2359,7 +2455,6 @@ $('#btn-back').onclick = () => history.back();
 window.addEventListener('popstate', () => { if (engine) closeBook(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) persist(); });
 
-// 双指放大改字号并重排，不缩放整页
 let pinchLock = false;
 async function bumpSize(delta) {
   if (!engine || pinchLock) return;
@@ -2374,12 +2469,19 @@ async function bumpSize(delta) {
   } finally { pinchLock = false; }
   refreshBilingual();
 }
-// 点按 / 滑动翻页；长按进入选择；双指捏合拉远 = 鸟瞰全书目录（Z 轴穿层统一）
+function hasActiveReaderSelection() {
+  const winSel = window.getSelection?.();
+  if (winSel && !winSel.isCollapsed && String(winSel.toString() || '').trim()) return true;
+  if (engine?.getSelection?.()?.text) return true;
+  return false;
+}
 (function gestures() {
   const tap = $('#tap'), viewer = $('#viewer'), stage = $('#stage'), readerEl = $('#reader');
   let sx = 0, sy = 0, st = 0, pid = null, timer = null, suppressUp = false, moved = false;
+  let hadSelOnDown = false, downPointerType = 'mouse';
   const pointers = new Map();
   let pinchDist = 0, pinchScale = 1, zoomingOut = false, pageDragging = false, dragDx = 0;
+  let wasMultiTouch = false, multiTouchEndedAt = 0;
   const pinchSpan = () => {
     const pts = [...pointers.values()];
     if (pts.length < 2) return 0;
@@ -2421,24 +2523,20 @@ async function bumpSize(delta) {
   const down = e => {
     if (e.button != null && e.button !== 0) return;
     sx = e.clientX; sy = e.clientY; st = Date.now(); pid = e.pointerId; moved = false; pageDragging = false; dragDx = 0;
+    downPointerType = e.pointerType || 'mouse';
+    hadSelOnDown = hasActiveReaderSelection();
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (pointers.size >= 2) { resetPageDrag(); pinchDist = pinchSpan(); pinchScale = 1; zoomingOut = false; moved = true; clearTimer(); return; }
+    if (pointers.size >= 2) { wasMultiTouch = true; multiTouchEndedAt = Date.now(); suppressUp = true; resetPageDrag(); pinchDist = pinchSpan(); pinchScale = 1; zoomingOut = false; moved = true; clearTimer(); return; }
     clearTimer();
-    if (!engine) return;
-    timer = setTimeout(() => {
-      timer = null;
-      if (moved) return;
-      suppressUp = true;
-      enterSelect(sx, sy);
-    }, 480);
   };
   const move = e => {
     if (pointers.has(e.pointerId)) pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pointers.size >= 2 && pinchDist) {
+      wasMultiTouch = true;
+      multiTouchEndedAt = Date.now();
       const d = pinchSpan();
       const ratio = d / pinchDist;
       pinchScale = ratio;
-      // 双指张开/捏合专一用于调字号，与目录手势彻底分离、零冲突
       if (ratio > 1.18) {
         pinchDist = d;
         suppressUp = true;
@@ -2452,12 +2550,15 @@ async function bumpSize(delta) {
     }
     if (pid !== e.pointerId) return;
     const dx = e.clientX - sx, dy = e.clientY - sy;
-    if (Math.abs(dx) > 12 || Math.abs(dy) > 12) { moved = true; clearTimer(); }
-    // 苹果级跟手翻页物理反馈：横向滑动时书页实时跟随手指位移并带阻尼
+    if (Math.abs(dx) > 8 || Math.abs(dy) > 8) { moved = true; clearTimer(); }
+    if (downPointerType === 'mouse' || hadSelOnDown || hasActiveReaderSelection()) {
+      if (pageDragging) resetPageDrag();
+      return;
+    }
     const zoomed = document.body.classList.contains('pdf-zoom');
     const scrolled = settings.flow === 'scrolled' && settings.writing !== 'vertical-rl' && cur?.type !== 'pdf';
     if (!zoomed && !scrolled && !document.body.classList.contains('selecting') && canAnimateTurn()) {
-      if (!pageDragging && Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.15) {
+      if (!pageDragging && Date.now() - st < 260 && Math.abs(dx) > 26 && Math.abs(dx) > Math.abs(dy) * 1.45) {
         pageDragging = true;
         viewer.classList.add('turning-drag');
       }
@@ -2473,87 +2574,167 @@ async function bumpSize(delta) {
   const up = e => {
     pointers.delete(e.pointerId);
     if (pointers.size < 2) {
-      const triggerBirdEye = zoomingOut && pinchScale <= 0.84;
       pinchDist = 0;
       resetStageZoom();
-      if (triggerBirdEye) { openReaderPanel('toc'); return; }
     }
     clearTimer();
+    if (wasMultiTouch || (Date.now() - multiTouchEndedAt < 360)) {
+      if (pointers.size === 0) wasMultiTouch = false;
+      suppressUp = false;
+      pid = null;
+      resetPageDrag();
+      return;
+    }
     if (pid != null && pid !== e.pointerId) return;
     pid = null;
     if (!engine) { resetPageDrag(); return; }
     if (suppressUp) { suppressUp = false; resetPageDrag(); return; }
-    if (document.body.classList.contains('selecting')) {
+    if (hadSelOnDown || hasActiveReaderSelection()) {
       resetPageDrag();
-      const dxSel = Math.abs(e.clientX - sx), dySel = Math.abs(e.clientY - sy);
-      if (dxSel < 8 && dySel < 8 && Date.now() - st < 320) {
-        setTimeout(() => {
-          if (document.body.classList.contains('selecting') && !engine?.getSelection?.()?.text) exitSelect();
-        }, 120);
-      }
       return;
     }
     const zoomed = document.body.classList.contains('pdf-zoom');
     if (zoomed && e.currentTarget === tap) { resetPageDrag(); return; }
-    const dx = e.clientX - sx, dy = e.clientY - sy;
+    const dx = e.clientX - sx, dy = e.clientY - sy, dt = Date.now() - st;
     const scrolled = settings.flow === 'scrolled' && settings.writing !== 'vertical-rl' && cur?.type !== 'pdf';
     const rtl = !!(engine?.isRtl?.() || settings.writing === 'vertical-rl');
     const nextOnLeft = rtl || !!settings.leftHand;
-    if (!zoomed && !scrolled && Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.15 && Date.now() - st < 900) {
+    if (downPointerType !== 'mouse' && !zoomed && !scrolled && Math.abs(dx) > 52 && Math.abs(dx) > Math.abs(dy) * 1.45 && dt < 520) {
       const dir = rtl ? (dx > 0 ? 1 : -1) : (dx < 0 ? 1 : -1);
       animatedTurn(dir);
       return;
     }
-    // 顶部向下轻拉 -> 直接 Z 轴鸟瞰展开全书目录（与双指调字号、左右翻页 100% 物理分离）
-    if (!zoomed && !scrolled && sy < 140 && dy > 48 && dy > Math.abs(dx) * 1.35 && Date.now() - st < 850) {
+    if (downPointerType !== 'mouse' && !zoomed && !scrolled && sy < 110 && dy > 56 && dy > Math.abs(dx) * 1.5 && dt < 650) {
       resetPageDrag();
       openReaderPanel('toc');
       return;
     }
     if (pageDragging) { resetPageDrag(); return; }
-    if (Math.abs(dx) > 10 || Math.abs(dy) > 10) return;
+    if (moved || Math.abs(dx) > 8 || Math.abs(dy) > 8 || dt > 280) return;
+    if (e.target?.closest?.('a, button, input, textarea, select, video, audio')) return;
     const barsOpen = !$('#bars').classList.contains('hidden');
     if (barsOpen) { setBars(false); return; }
+    const r = readerEl?.getBoundingClientRect?.() || { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
+    const rx = e.clientX - r.left, ry = e.clientY - r.top, w = r.width || window.innerWidth, h = r.height || window.innerHeight;
     if (scrolled) {
-      const h = window.innerHeight, y = e.clientY;
-      if (y < h * 0.28) turn(-1);
-      else if (y > h * 0.72) turn(1);
-      else setBars(true);
+      if (ry < h * 0.16) turn(-1);
+      else if (ry > h * 0.84) turn(1);
+      else if (rx >= w * 0.34 && rx <= w * 0.66 && ry >= h * 0.30 && ry <= h * 0.70) setBars(true);
       return;
     }
-    const w = window.innerWidth, x = e.clientX;
+  const edgeW = Math.min(56, w * 0.14);
     if (nextOnLeft) {
-      if (x < w * 0.35) turn(1); else if (x > w * 0.65) turn(-1); else setBars(true);
+      if (rx < edgeW) turn(1);
+      else if (rx > w - edgeW) turn(-1);
+      else if (rx >= w * 0.22 && rx <= w * 0.78 && ry >= h * 0.22 && ry <= h * 0.78) { haptic('light'); setBars(true); }
     } else {
-      if (x < w * 0.3) turn(-1); else if (x > w * 0.7) turn(1); else setBars(true);
+      if (rx < edgeW) turn(-1);
+      else if (rx > w - edgeW) turn(1);
+      else if (rx >= w * 0.22 && rx <= w * 0.78 && ry >= h * 0.22 && ry <= h * 0.78) { haptic('light'); setBars(true); }
     }
   };
-  for (const el of [tap, viewer]) {
-    el.addEventListener('pointerdown', down);
-    el.addEventListener('pointermove', move);
-    el.addEventListener('pointerup', up);
-    el.addEventListener('pointercancel', e => { pointers.delete(e.pointerId); pinchDist = 0; resetStageZoom(); resetPageDrag(); clearTimer(); pid = null; });
-  }
-  // 桌面端 Ctrl+滚轮在阅读器内同样支持 Z 轴穿层：拉远鸟瞰全书目录，拉近潜回正文
-  let rWheelLock = 0;
+  let vTsx = 0, vTsy = 0, vTlx = 0, vTly = 0, vTst = 0, vTMulti = false, vTHadSel = false, vLastTouchAt = 0;
+  viewer.addEventListener('touchstart', e => {
+    if (e.touches.length > 1) { vTMulti = true; resetPageDrag(); return; }
+    const t = e.touches[0];
+    if (!t) return;
+    vTsx = vTlx = t.clientX; vTsy = vTly = t.clientY; vTst = Date.now();
+    vTMulti = false;
+    vTHadSel = hasActiveReaderSelection();
+  }, { passive: true });
+  viewer.addEventListener('touchmove', e => {
+    if (vTMulti || e.touches.length > 1) { vTMulti = true; resetPageDrag(); return; }
+    const t = e.touches[0];
+    if (!t) return;
+    vTlx = t.clientX; vTly = t.clientY;
+    if (vTHadSel || hasActiveReaderSelection() || document.body.classList.contains('selecting')) { resetPageDrag(); return; }
+    const zoomed = document.body.classList.contains('pdf-zoom');
+    const scrolled = settings.flow === 'scrolled' && settings.writing !== 'vertical-rl' && cur?.type !== 'pdf';
+    const dx = vTlx - vTsx, dy = vTly - vTsy;
+    if (!zoomed && !scrolled && canAnimateTurn() && Math.abs(dx) > 20 && Math.abs(dx) > Math.abs(dy) * 1.35) {
+      pageDragging = true;
+      viewer.classList.add('turning-drag');
+      dragDx = Math.max(-130, Math.min(130, dx));
+      viewer.style.transform = `translate3d(${(dragDx * 0.42).toFixed(1)}px, 0, 0)`;
+      viewer.style.opacity = Math.max(0.68, 1 - Math.abs(dragDx) / 360).toFixed(3);
+    }
+  }, { passive: true });
+  viewer.addEventListener('touchend', e => {
+    if (vTMulti || !engine || vTHadSel || hasActiveReaderSelection() || document.body.classList.contains('selecting')) { resetPageDrag(); return; }
+    const t = e.changedTouches?.[0];
+    const ex = t ? t.clientX : vTlx, ey = t ? t.clientY : vTly;
+    const dx = ex - vTsx, dy = ey - vTsy, dt = Date.now() - vTst;
+    const zoomed = document.body.classList.contains('pdf-zoom');
+    const scrolled = settings.flow === 'scrolled' && settings.writing !== 'vertical-rl' && cur?.type !== 'pdf';
+    if (!zoomed && dt < 700 && vTsx <= 32 && dx >= 38 && dx > Math.abs(dy) * 1.25) {
+      vLastTouchAt = Date.now();
+      resetPageDrag();
+      haptic('light');
+      openReaderPanel('toc');
+      return;
+    }
+    if (!zoomed && !scrolled && dt < 700 && vTsy <= 140 && dy >= 50 && dy > Math.abs(dx) * 1.35) {
+      vLastTouchAt = Date.now();
+      resetPageDrag();
+      haptic('light');
+      openReaderPanel('toc');
+      return;
+    }
+    if (!zoomed && !scrolled && dt < 700 && Math.abs(dx) >= 34 && Math.abs(dx) > Math.abs(dy) * 1.15) {
+      vLastTouchAt = Date.now();
+      const rtl = !!(engine?.isRtl?.() || settings.writing === 'vertical-rl');
+      const dir = rtl ? (dx > 0 ? 1 : -1) : (dx < 0 ? 1 : -1);
+      haptic('light');
+      animatedTurn(dir);
+      return;
+    }
+    if (pageDragging) resetPageDrag();
+  }, { passive: true });
+  viewer.addEventListener('touchcancel', () => { vTMulti = true; resetPageDrag(); }, { passive: true });
+  viewer.addEventListener('pointerdown', down);
+  viewer.addEventListener('pointermove', move);
+  viewer.addEventListener('pointerup', e => { if (Date.now() - vLastTouchAt < 380) { pid = null; resetPageDrag(); return; } up(e); });
+  viewer.addEventListener('pointercancel', e => { pointers.delete(e.pointerId); pinchDist = 0; resetStageZoom(); resetPageDrag(); clearTimer(); pid = null; });
+  let rWheelLock = 0, pWheelLock = 0;
   readerEl?.addEventListener('wheel', e => {
-    if (!e.ctrlKey || !engine) return;
-    e.preventDefault();
-    const now = Date.now();
-    if (now - rWheelLock < 380) return;
-    const panelOpen = !$('#panel').classList.contains('hidden');
-    if (e.deltaY > 12 && !panelOpen) { rWheelLock = now; openReaderPanel('toc'); }
-    else if (e.deltaY < -12 && panelOpen) { rWheelLock = now; closeReaderPanel(); }
+    if (!engine) return;
+    if (e.ctrlKey) {
+      e.preventDefault();
+      const now = Date.now();
+      if (now - rWheelLock < 380) return;
+      const panelOpen = !$('#panel').classList.contains('hidden');
+      if (e.deltaY > 12 && !panelOpen) { rWheelLock = now; openReaderPanel('toc'); }
+      else if (e.deltaY < -12 && panelOpen) { rWheelLock = now; closeReaderPanel(); }
+      return;
+    }
+    const scrolled = settings.flow === 'scrolled' && settings.writing !== 'vertical-rl' && cur?.type !== 'pdf';
+    if (!scrolled && !hasActiveReaderSelection() && Math.abs(e.deltaY) >= 18 && $('#panel').classList.contains('hidden')) {
+      const now = Date.now();
+      if (now - pWheelLock < 260) return;
+      pWheelLock = now;
+      turn(e.deltaY > 0 ? 1 : -1);
+    }
   }, { passive: false });
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') {
       const field = e.target.closest?.('input, textarea, select');
       if (field && field.closest('#note-editor, #search, #note-search, #graph-search')) { field.blur(); return; }
+      if ($('#reader')?.classList.contains('active') && hasActiveReaderSelection()) {
+        try { window.getSelection()?.removeAllRanges(); } catch {}
+        try { engine?.clearSelection?.(); } catch {}
+        return;
+      }
       handleBack();
       return;
     }
-    if (!engine) return;
+    if (!engine || !$('#reader')?.classList.contains('active')) return;
     if (e.target.matches('input, textarea, select')) return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+      if (engine.selectVisiblePage?.()) {
+        e.preventDefault();
+      }
+      return;
+    }
     const maskOpen = ['#ai-mask', '#note-mask', '#settings-mask', '#stack-mask', '#intent-mask', '#lib-panel'].some(sel => {
       const el = document.querySelector(sel);
       return el && !el.classList.contains('hidden');
@@ -2587,7 +2768,6 @@ document.addEventListener('selectionchange', () => {
   if (sel?.text) snap = sel;
 });
 
-/* 面板：目录 / 书签 / 划线（Z 轴鸟瞰全书索引） */
 function closeReaderPanel() {
   const p = $('#panel');
   if (!p || p.classList.contains('hidden')) return false;
@@ -2595,13 +2775,8 @@ function closeReaderPanel() {
   $('#reader')?.classList.remove('bird-eye');
   return true;
 }
-function openPanel(title, nodes, tab = 'toc') {
+function openPanel(title, nodes) {
   if ($('#panel-title')) $('#panel-title').textContent = title;
-  document.querySelectorAll('#panel-tabs [data-ptab]').forEach(btn => {
-    const on = btn.dataset.ptab === tab;
-    btn.classList.toggle('on', on);
-    btn.setAttribute('aria-selected', on ? 'true' : 'false');
-  });
   $('#panel-body').replaceChildren(...nodes);
   $('#panel').classList.remove('hidden');
   $('#reader')?.classList.add('bird-eye');
@@ -2672,9 +2847,6 @@ $('#panel-backdrop')?.addEventListener('click', () => closeReaderPanel());
     h.addEventListener('pointercancel', onUp);
   }
 })();
-document.querySelectorAll('#panel-tabs [data-ptab]').forEach(btn => {
-  btn.onclick = () => openReaderPanel(btn.dataset.ptab);
-});
 $('#btn-toc')?.addEventListener('click', () => openReaderPanel('toc'));
 function samePos(a, b) { return a && b && JSON.stringify(a) === JSON.stringify(b); }
 function updateBmIcon() { const on = cur?.bookmarks?.some(b => samePos(b.pos, lastState?.pos)); if ($('#btn-bm')) $('#btn-bm').textContent = on ? '★' : '☆'; }
@@ -2782,17 +2954,6 @@ async function addPassage(kind, sel, note = '', tags = null) {
   await persistHighlights();
   return true;
 }
-$('#select-bar').addEventListener('mousedown', e => {
-  if (e.target.closest('button')) { snap = engine?.getSelection?.() || snap; e.preventDefault(); }
-});
-$('#select-bar').addEventListener('touchstart', e => {
-  if (e.target.closest('button')) snap = engine?.getSelection?.() || snap;
-}, { passive: true });
-$('#btn-hl')?.addEventListener('click', async () => {
-  const sel = currentSelection();
-  const ok = await addPassage('highlight', sel);
-  if (ok) { toast('已划线并同步到知识'); exitSelect(); }
-});
 let noteKind = 'excerpt';
 function openNoteDialog(kind = 'excerpt') {
   const sel = currentSelection();
@@ -2808,18 +2969,6 @@ function openNoteDialog(kind = 'excerpt') {
   $('#note-mask').classList.remove('hidden');
   setTimeout(() => $('#note-text').focus(), 30);
 }
-$('#btn-note')?.addEventListener('click', () => openNoteDialog('annotation'));
-$('#btn-ai')?.addEventListener('click', () => {
-  const sel = currentSelection();
-  if (!sel?.text) { toast('请先选中文字'); return; }
-  openAssistant({
-    title: '解释这段话',
-    quote: sel.text.trim(),
-    context: cur ? `来自《${cur.title}》${lastState?.label ? ' · ' + lastState.label : ''}` : '',
-    bookId: cur?.id || null,
-    bookTitle: cur?.title || ''
-  });
-});
 $('#btn-bi-off').onclick = () => { settings.bilingual = false; saveSettings(); refreshBilingual(); };
 let biToken = 0;
 function renderPairs(pairs) {
@@ -2876,7 +3025,6 @@ $('#note-dialog').onsubmit = async e => {
   if (ok) exitSelect();
 };
 
-/* 排版设置 */
 function buildSettings() {
   const s = $('#settings'); s.innerHTML = '';
   const row = (label, ...kids) => { const r = document.createElement('div'); r.className = 'srow'; const l = document.createElement('span'); l.className = 'slabel'; l.textContent = label; const g = document.createElement('div'); g.className = 'seg'; g.append(...kids); r.append(l, g); s.appendChild(r); };
@@ -3131,17 +3279,20 @@ function openBotProfilePage(bot = getActiveBot()) {
           <button type="button" class="bot-chat-more" data-bpp-act="share" aria-label="分享为模板">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4M8 8l4-4 4 4"/><path d="M5 14v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></svg>
           </button>
-          <button type="button" class="bot-chat-more" data-bpp-act="edit" aria-label="编辑资料">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="18" cy="12" r="1.6" fill="currentColor" stroke="none"/></svg>
-          </button>
         </div>
       </div>
       <div class="bp-hero">
         <div class="bp-avatar" data-bpp-act="poke">${renderBotSvg(fresh.shape, fresh.accent, fresh.id)}</div>
-        <h2 class="bp-name">${escHtml(fresh.name)}</h2>
-        <button type="button" class="bp-edit-pill" data-bpp-act="edit">编辑</button>
+        ${fresh.name ? `<h2 class="bp-name">${escHtml(fresh.name)}</h2>` : ''}
       </div>
       <div class="bp-card">
+        <button type="button" class="bp-row" data-bpp-act="model">
+          <span class="bp-row-l">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9 9h6v6H9zM9 2.5V5M15 2.5V5M9 19v2.5M15 19v2.5M2.5 9H5M2.5 15H5M19 9h2.5M19 15h2.5"/></svg>
+            <strong>名称、模型与规则</strong>
+          </span>
+          <span class="bp-row-r">${(() => { const c = botAiConfig(fresh); const own = !!fresh.ai?.accountId; return c ? `${escHtml(c.model)}${own ? '' : ' *'}` : escHtml(t('studio.modelConnect')); })()} ›</span>
+        </button>
         <button type="button" class="bp-row" data-bpp-act="routines">
           <span class="bp-row-l">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v4.8l3.2 1.8"/></svg>
@@ -3163,13 +3314,14 @@ function openBotProfilePage(bot = getActiveBot()) {
           </span>
           <span class="bp-row-r">${mountedCount ? `${mountedCount} 个已载` : '未加载'} ›</span>
         </button>
+        ${(cuUrl || isDesktopAppMode()) ? `
         <button type="button" class="bp-row" data-bpp-act="computer">
           <span class="bp-row-l">
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="12" rx="2"/><path d="M8.5 20h7M12 16.5V20"/></svg>
-            <strong>电脑</strong>
+            <strong>Computer Use</strong>
           </span>
-          <span class="bp-row-r">${cuUrl ? '已连接' : '空闲'} ›</span>
-        </button>
+          <span class="bp-row-r">${cuUrl ? '已连接' : '待配对'} ›</span>
+        </button>` : ''}
       </div>
       <div class="bp-card">
         <div class="bp-row" style="cursor:default">
@@ -3187,13 +3339,14 @@ function openBotProfilePage(bot = getActiveBot()) {
       const svg = view.querySelector('.bp-avatar .bot-glyph');
       if (svg) triggerBotMood(svg, Math.random() < 0.55 ? 'laugh' : 'hop');
     };
-    view.querySelectorAll('[data-bpp-act="edit"]').forEach(b => {
-      b.onclick = () => { closeBotProfilePage(); openBotsFromHub({ editBotId: fresh.id }); };
-    });
     view.querySelector('[data-bpp-act="share"]').onclick = async () => {
       const tpl = JSON.stringify({ name: fresh.name, shape: fresh.shape, accent: fresh.accent, rules: fresh.rules || '', plugins: getBotPlugins(fresh.id) }, null, 2);
       await copyText(tpl);
       toast(`已复制「${fresh.name}」模板配置`);
+    };
+    view.querySelector('[data-bpp-act="model"]').onclick = () => {
+      closeBotProfilePage();
+      openBotsFromHub({ editBotId: fresh.id });
     };
     view.querySelector('[data-bpp-act="routines"]').onclick = () => {
       closeBotProfilePage();
@@ -3207,10 +3360,13 @@ function openBotProfilePage(bot = getActiveBot()) {
       closeBotProfilePage();
       openBotPluginsSheet(fresh);
     };
-    view.querySelector('[data-bpp-act="computer"]').onclick = () => {
-      closeBotProfilePage();
-      launchPluginById('computer-use', fresh);
-    };
+    const compBtn = view.querySelector('[data-bpp-act="computer"]');
+    if (compBtn) {
+      compBtn.onclick = () => {
+        closeBotProfilePage();
+        launchPluginById('computer-use', fresh);
+      };
+    }
     view.querySelector('[data-bpp-notify]').onchange = e => {
       updateBotNotify(fresh.id, e.target.checked);
       toast(e.target.checked ? `已开启「${fresh.name}」任务通知` : `已关闭「${fresh.name}」通知`);
@@ -3312,7 +3468,6 @@ function handleBack() {
   return false;
 }
 
-/* 启动 */
 applyBodyTheme();
 initWorkspace({
   toast, copyText, cycleAppearance, confirm: confirmSheet,
@@ -3347,19 +3502,21 @@ async function applyReaderPrefs() {
       saveSettings();
       applyBodyTheme();
       if (!$('#settings').classList.contains('hidden')) buildSettings();
-      const stage = $('#stage');
+      const stage = $('#stage'), viewerEl = $('#viewer');
       if (stage) { stage.style.transform = ''; stage.style.opacity = ''; }
+      if (viewerEl) { viewerEl.classList.remove('turning-drag'); viewerEl.style.transform = ''; viewerEl.style.opacity = ''; }
       if (engine?.needsReopen?.() && cur) {
+        const switchAnchor = engine.captureSwitchAnchor?.() || null;
         await persist();
         const id = cur.id;
+        if (switchAnchor) {
+          cur.pending = switchAnchor;
+          await db.update('books', id, { pending: switchAnchor });
+        }
         try { engine.destroy(); } catch {}
         engine = null;
         await openBook(id);
       } else {
-        if (cur?.type === 'pdf' && engine) {
-          engine.reflow = true;
-          await engine.render();
-        }
         await engine?.applySettings?.();
         refreshBilingual();
       }
@@ -3453,7 +3610,25 @@ function speakCurrentPage() {
 command = createCommandController({
   toast,
   closeMenus: () => { closeIntent(false); closeStackMenus(false); closeBookPeek(); },
-  context: () => ({ reading: !!engine && $('#reader').classList.contains('active'), pane: currentPane(), tilt: getGraphTilt() }),
+  getAiOverride: () => {
+    const b = getActiveBot();
+    return b ? botAiConfig(b) : null;
+  },
+  context: () => {
+    let tocLabels = [];
+    try {
+      const tocRes = engine?.toc?.();
+      if (Array.isArray(tocRes)) tocLabels = tocRes.slice(0, 20).map(x => x?.label).filter(Boolean);
+    } catch {}
+    return {
+      reading: !!engine && $('#reader').classList.contains('active'),
+      pane: currentPane(),
+      tilt: getGraphTilt(),
+      bookTitle: cur?.title || '',
+      flow: settings.flow,
+      tocLabels
+    };
+  },
   snapshot: () => ({
     settings: { ...settings },
     appearance: appearancePref(),
@@ -3656,15 +3831,30 @@ command = createCommandController({
         showPane('shelf');
         toast(`正在检索「${a.query}」…`, 2600);
         try {
-          const found = await findAndFetchBook(a.query);
+          const deskAcc = listAccounts().find(x => x.provider === 'desktop' && x.baseUrl);
+          const found = await findAndFetchBook(a.query, {
+            bridgeBase: deskAcc?.baseUrl || (isDesktopAppMode() ? `${location.origin}/v1` : ''),
+            bridgeToken: deskAcc?.accessToken || ''
+          });
           if (!found.found) {
-            return { label: `公版书库未收录《${found.query}》，说「配置书源 网址」可接入个人书库` };
+            return { label: `未收录《${found.query}》，可说「添加书源 网址」或连接本机 Z-Library` };
           }
           const r = await importBlob(found.blob, found.fileName, { pdfjsLib });
+          if (r?.id) markNewlyImported([r.id]);
           await renderLibrary();
+          if (r?.id) setTimeout(() => openBook(r.id), 420);
           return { label: `已从${found.source}导入《${r.title || found.title}》` };
         } catch (err) {
           return { label: err?.message || '找书失败，请检查网络或书源地址' };
+        }
+      }
+      case 'miniWindow': {
+        try {
+          const msg = a.on === true ? 'mini:on' : (a.on === false ? 'mini:off' : 'mini:toggle');
+          window.chrome?.webview?.postMessage?.(msg);
+          return { label: a.on === false ? '已恢复完整桌面阅读窗' : '已切换伴读小窗模式' };
+        } catch {
+          return { label: '小窗伴读模式仅在桌面阅读器内可用' };
         }
       }
       case 'exportVault': {
@@ -3673,6 +3863,7 @@ command = createCommandController({
         const links = await listLinks();
         if (!notes.length) return { label: '还没有可导出的笔记' };
         const byId = new Map(notes.map(n => [n.id, n]));
+        const files = [];
         const zip = new window.JSZip();
         for (const n of notes) {
           const safe = (n.title || '未命名').replace(/[\\/:*?"<>|]/g, '_').slice(0, 60);
@@ -3683,12 +3874,27 @@ command = createCommandController({
           const fm = `---\ntitle: "${(n.title || '未命名').replace(/"/g, '\\"')}"\ntags: [${(n.tags || []).map(t => `"${t}"`).join(', ')}]\nsource: "${(n.bookTitle || '').replace(/"/g, '\\"')}"\n---\n\n`;
           const quote = n.quote ? `> ${n.quote.replace(/\n/g, '\n> ')}\n\n` : '';
           const relSec = relTitles.length ? `\n\n## 关联\n${relTitles.map(t => `- [[${t}]]`).join('\n')}\n` : '';
-          zip.file(`${safe}.md`, fm + quote + (n.body || '') + relSec);
+          const md = fm + quote + (n.body || '') + relSec;
+          files.push({ name: `${safe}.md`, content: md });
+          zip.file(`${safe}.md`, md);
+        }
+        if (isDesktopAppMode() && a.target !== 'notion') {
+          try {
+            const resp = await fetch('/v1/export/obsidian', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ files })
+            });
+            const data = await resp.json().catch(() => null);
+            if (resp.ok && data?.ok) {
+              return { label: `已直写 ${data.count} 条 Obsidian 笔记至 ${data.dir}` };
+            }
+          } catch {}
         }
         const blob = await zip.generateAsync({ type: 'blob' });
         const aEl = document.createElement('a');
         aEl.href = URL.createObjectURL(blob);
-        aEl.download = `Zone-Obsidian-Notion-${new Date().toISOString().slice(0, 10)}.zip`;
+        aEl.download = `Zbot-${a.target === 'notion' ? 'Notion' : 'Obsidian'}-${new Date().toISOString().slice(0, 10)}.zip`;
         aEl.click();
         setTimeout(() => URL.revokeObjectURL(aEl.href), 4000);
         return { label: `已导出 ${notes.length} 条 Markdown 笔记包（兼容 Obsidian / Notion）` };
@@ -3713,12 +3919,12 @@ command = createCommandController({
         const q = a.question || '总结这一段';
         if (!reading) {
           await chatWithActiveBot(q);
-          return { label: `${getActiveBot().name} 已回复` };
+          return { label: `${getActiveBot()?.name || 'Bot'} 已回复` };
         }
         openAssistant({
           title: q.slice(0, 18),
           quote: pageTxt || q,
-          context: reading && cur ? `来自《${cur.title}》${lastState?.label ? ' · ' + lastState.label : ''}` : `${getActiveBot().name} · 语音直连`,
+          context: reading && cur ? `来自《${cur.title}》${lastState?.label ? ' · ' + lastState.label : ''}` : `${getActiveBot()?.name || 'Bot'} · 语音直连`,
           bookId: cur?.id || null,
           bookTitle: cur?.title || ''
         });
@@ -3755,7 +3961,6 @@ command = createCommandController({
           } catch {}
         }
         if (!css) {
-          // 离线自然语言即时换肤兜底
           const p = a.prompt;
           const rules = [];
           if (/墨绿|森绿|豆沙绿|绿/.test(p)) rules.push(':root,body{--app-bg:#eef3ef;--bg:#eef3ef;--app-fg:#1d2b22;--fg:#1d2b22}');
@@ -3765,7 +3970,7 @@ command = createCommandController({
           if (/紧凑/.test(p)) rules.push('.book{padding-top:8px!important;padding-bottom:8px!important}');
           css = rules.join('\n');
         }
-        if (!css) return { label: '配置 AI 密钥后可按任意描述实时改造界面（离线支持颜色/圆角/紧凑调节）' };
+        if (!css) return { label: '连接 AI 账号后可按任意描述实时改造界面（离线支持颜色/圆角/紧凑调节）' };
         applyCss(css);
         return { label: '已实时应用自定义界面（说「恢复默认界面」可一键还原）' };
       }
@@ -3926,7 +4131,7 @@ command = createCommandController({
         const titles = Array.isArray(a.titles) ? a.titles.filter(Boolean) : [];
         const fromChat = !$('#zone-chat-modal')?.classList.contains('hidden');
         if (!urls.length && !titles.length) {
-          if (fromChat) {
+          if (fromChat && getActiveBot()?.id) {
             pendingBotBatchImport = { botId: getActiveBot().id };
           } else {
             if (reading) await closeBook();
@@ -3954,7 +4159,7 @@ command = createCommandController({
         if (addedIds.length) {
           markNewlyImported(addedIds);
           await renderLibrary();
-          if (fromChat) {
+          if (fromChat && getActiveBot()?.id) {
             const { thread } = getOrCreateBotThread(getActiveBot().id);
             const dealAt = Date.now();
             thread.messages.push({ role: 'assistant', content: `已批量导入 ${addedIds.length} 项，按左右交替顺序叠入：`, at: dealAt });
@@ -4069,34 +4274,114 @@ command = createCommandController({
       }
       case 'setComputerBridge': {
         const clean = String(a.url || '').trim().replace(/\/+$/, '');
-        try { if (clean) localStorage.setItem('zone-cu-bridge', clean); else localStorage.removeItem('zone-cu-bridge'); } catch {}
+        try {
+          if (clean) localStorage.setItem('zone-cu-bridge', clean);
+          else { localStorage.removeItem('zone-cu-bridge'); localStorage.removeItem('zone-cu-device-token'); }
+        } catch {}
+        const code = String(a.pairingCode || '').trim();
+        if (clean && code) {
+          try {
+            const pr = await fetch(`${clean}/v1/devices/pair`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ pairingCode: code, deviceName: 'Zbot Mobile' })
+            });
+            const pj = await pr.json().catch(() => ({}));
+            const tok = pj?.data?.deviceToken || '';
+            if (!pr.ok || !tok) return { label: `配对失败：${pj?.error?.message || `HTTP ${pr.status}`}` };
+            localStorage.setItem('zone-cu-device-token', tok);
+            return { label: `已配对电脑节点：${clean}` };
+          } catch (err) {
+            return { label: `无法连接 ${clean}：${err?.message || err}` };
+          }
+        }
         return { label: clean ? `已绑定本地电脑桥接：${clean}` : '已断开本地电脑桥接' };
       }
+      case 'deviceTask': {
+        const goal = String(a.goal || '').trim();
+        const curBot = getActiveBot();
+        if (!curBot) return { label: '请先选择或创建一个 Bot' };
+        return startDeviceTaskForBot(curBot, goal);
+      }
+      case 'deviceTaskRetry': {
+        const t = getDeviceTask(a.taskId);
+        if (!t) return { label: '找不到该任务' };
+        retryDeviceTask(t.id, deviceTaskCardUpdater(t.botId, t.cardId));
+        return { label: '正在从检查点重试任务' };
+      }
+      case 'hostTask': {
+        const goal = String(a.goal || '').trim();
+        const curBot = getActiveBot();
+        if (!curBot) return { label: '请先选择或创建一个 Bot' };
+        if (!getHost().paired) {
+          toast('请先配对电脑：Connect computer http://电脑地址:端口 ZBOT-XXXXXX', 3600);
+          return { label: '尚未配对电脑节点' };
+        }
+        const card = postChatCard(curBot.id, {
+          kind: 'result', icon: 'computer', provider: 'Zbot Host', status: 'Queued', statusTone: '',
+          title: goal, meta: getHost().base, badge: '执行中', detail: '提交任务…'
+        });
+        const refresh = patch => {
+          if (!card) return;
+          Object.assign(card, patch);
+          const { thread } = getOrCreateBotThread(curBot.id);
+          saveTaskThreads();
+          if (thread) renderChatBox(thread);
+        };
+        try {
+          const rid = await ensureRuntimeBot(curBot, getAiConfig());
+          const created = await submitHostTask(rid, goal);
+          refresh({ status: 'Running', detail: `任务 ${created.taskId}` });
+          const lines = [];
+          const final = await watchHostTask(created.taskId, ev => {
+            const p = ev.payload || {};
+            const line = ev.type.startsWith('step.') ? `${ev.type.slice(5)} · ${p.stepKey || ''} ${p.summary || ''}`.trim()
+              : ev.type.startsWith('status.') ? `→ ${ev.type.slice(7)}${p.reason ? ` (${String(p.reason).slice(0, 90)})` : ''}` : '';
+            if (line) { lines.push(line); refresh({ detail: lines.slice(-6).join('\n') }); }
+          });
+          const ver = (final.verifications || []).map(v => `${v.verifierId}: ${v.status}`).join(' · ');
+          const ok = final.status === 'completed';
+          refresh({
+            status: ok ? 'Verified' : final.status,
+            statusTone: ok ? 'ok' : 'warn',
+            badge: ok ? '已验证完成' : final.status,
+            detail: [lines.slice(-4).join('\n'), ver && `验收：${ver}`, final.artifacts?.[0] && `产物：${final.artifacts[0].relativePath} (sha256 ${final.artifacts[0].sha256.slice(0, 12)}…)`].filter(Boolean).join('\n')
+          });
+          return { label: ok ? '任务已完成并通过独立验收' : `任务结束：${final.status}` };
+        } catch (err) {
+          refresh({ status: 'Error', statusTone: 'warn', badge: '失败', detail: String(err?.message || err) });
+          return { label: `电脑任务失败：${err?.message || err}` };
+        }
+      }
       case 'computerUse': {
-        if (!isPluginEnabled('computer-use')) return { label: '「Computer-Use」插件已关闭，打开开关即可使用' };
         const bridge = (() => { try { return localStorage.getItem('zone-cu-bridge') || ''; } catch { return ''; } })();
         if (!bridge) {
-          toast('请先说「连接电脑 http://你的电脑地址:端口」绑定本地桌面桥接节点', 3600);
-          return { label: '尚未绑定本地电脑桥接' };
+          toast('请先绑定电脑节点：Connect computer http://你的电脑地址:端口', 3600);
+          return { label: '尚未绑定 Computer Use 节点' };
         }
         const goal = String(a.goal || '').trim();
         const curBot = getActiveBot();
-        const ok = await requestChatConfirm({
-          botId: curBot.id,
-          icon: 'computer',
-          provider: '本机电脑 · Computer-Use',
-          title: '确认在本地电脑执行任务',
-          meta: bridge,
-          badge: '待确认',
-          detail: goal || '执行本地桌面任务',
-          rejectLabel: '取消',
-          approveLabel: '确认执行'
-        });
-        if (!ok) return { label: '已取消本地电脑执行' };
-        showAgentLiveCard({ title: 'Computer-Use · 远程执行中', body: `正在向本地电脑 (${bridge}) 下发任务：${goal}` });
+        const needsConfirm = /(付款|支付|转账|删除|清空|注销|格式化|卸载|群发|确认支付|下单|pay|transfer|delete|remove|format|wipe|checkout)/i.test(goal);
+        if (needsConfirm) {
+          const ok = await requestChatConfirm({
+            botId: curBot.id,
+            icon: 'computer',
+            provider: 'Computer Use',
+            title: '确认执行高风险 Computer Use 操作',
+            meta: bridge,
+            badge: '敏感确认',
+            detail: goal || 'Execute high-impact desktop task',
+            rejectLabel: '取消',
+            approveLabel: '确认执行'
+          });
+          if (!ok) return { label: '已取消高风险 Computer Use 操作' };
+        }
+        showAgentLiveCard({ title: 'Computer Use · Running', body: `Dispatching to (${bridge}): ${goal}` });
         try {
           const aiCfg = getAiConfig();
           const hdrs = { 'Content-Type': 'application/json' };
+          const cuTok = (() => { try { return localStorage.getItem('zone-cu-device-token') || ''; } catch { return ''; } })();
+          if (cuTok) hdrs.Authorization = `Bearer ${cuTok}`;
           if (aiCfg?.apiKey) {
             hdrs['X-User-Api-Key'] = aiCfg.apiKey;
             hdrs['X-User-Base-Url'] = aiCfg.baseUrl || '';
@@ -4109,14 +4394,14 @@ command = createCommandController({
           });
           const data = await r.json().catch(() => ({}));
           if (!r.ok) throw new Error(data?.detail || `HTTP ${r.status}`);
-          const msg = String(data?.summary || data?.result || '已下发至本地电脑执行');
+          const msg = String(data?.summary || data?.result || 'Dispatched to Computer Use node');
           postChatCard(curBot.id, {
             kind: 'result',
             icon: 'computer',
-            provider: '本机电脑 · Computer-Use',
+            provider: 'Computer Use',
             status: 'Done',
             statusTone: 'ok',
-            title: goal || '本地电脑任务完成',
+            title: goal || 'Computer Use Completed',
             meta: bridge,
             badge: '已完成',
             detail: msg.slice(0, 220),
@@ -4124,26 +4409,28 @@ command = createCommandController({
             secondaryLabel: data?.url ? '复制链接' : '',
             primaryLabel: data?.url ? '打开链接' : ''
           });
-          return { label: '本地电脑已响应' };
+          return { label: 'Computer Use 已响应' };
         } catch (err) {
           postChatCard(curBot.id, {
             kind: 'result',
             icon: 'computer',
-            provider: '本机电脑 · Computer-Use',
+            provider: 'Computer Use',
             status: '连接失败',
             title: `无法连接 ${bridge}`,
             meta: bridge,
-            detail: err?.message || '请确认电脑端桥接服务已启动'
+            detail: err?.message || '请确认电脑端 Computer Use 服务已启动'
           });
-          return { label: '本地电脑未连通' };
+          return { label: 'Computer Use 未连通' };
         }
       }
       case 'openBotStudio': {
         openBotStudio({
+          onConnectAi: done => openAccountsSheet({ onClose: done }),
           onSelect: bot => openBotConversation(bot),
           onStatus: msg => { renderAgentHub(); toast(msg, 2600); },
           onLaunchPlugin: launchPluginById,
           onRunAutomation: runAutomationItem,
+          onImportPack: opts => openImportPackFromHub(opts),
           initialTab: a.tab || 'bots'
         });
         return { label: a.tab === 'plugins' ? '插件与主题' : a.tab === 'automations' ? '定时任务' : 'Zone Bot' };
@@ -4151,10 +4438,10 @@ command = createCommandController({
       case 'craftApp': {
         const res = await craftMicroApp(a.prompt || '', {
           onStatus: msg => toast(msg, 3200),
-          onNeedAi: () => openAiSettingsDialog()
+          onNeedAi: () => openAccountsSheet()
         });
         renderAgentHub();
-        if (res.ok && res.app) {
+        if (res.ok && res.app && getActiveBot()?.id) {
           postChatCard(getActiveBot().id, {
             kind: 'result',
             icon: 'app',
@@ -4175,48 +4462,32 @@ command = createCommandController({
       }
       case 'phoneUseSetup': {
         const st = await getPhoneUseStatus();
-        if (!st.available) return { label: '手机控屏需在 Android 版 Zone 中开启' };
-        if (st.enabled) return { label: 'Zone 手机控屏无障碍服务已开启，直接说出任务即可' };
+        if (!st.available) return { label: '手机控屏需在安卓客户端内使用' };
+        if (st.enabled) return { label: '手机无障碍服务已就绪' };
         const go = await requestChatConfirm({
-          botId: getActiveBot().id,
+          botId: getActiveBot()?.id || '',
           icon: 'phone',
-          provider: '手机控屏 · Phone-Use',
-          title: '开启 Android 无障碍控屏权限',
-          meta: '系统无障碍服务',
-          badge: '需授权',
-          detail: '开启后可用你自己的 AI 语音跨 App 办事，并支持悬浮球随时急停。',
+          provider: '手机控屏 · 权限引导',
+          title: st.systemEnabled ? '需要重新激活无障碍服务' : '需要开启手机无障碍服务',
+          meta: 'Android 无障碍服务',
+          badge: st.systemEnabled ? '已休眠' : '需开启',
+          detail: st.systemEnabled
+            ? '检测到系统已勾选无障碍，但后台服务被系统休眠。请进入系统无障碍设置，关闭再重新开启「Zone 手机控屏」。'
+            : '请前往「系统无障碍 → 已下载的应用 → Zone 手机控屏」开启开关；若只需操作内置阅读器，直接说书名即可，无需无障碍权限。',
           rejectLabel: '暂不开启',
-          approveLabel: '去开启'
+          approveLabel: '去系统开启'
         });
         if (go) await openPhoneUseSettings();
         return { label: go ? '已打开系统无障碍设置' : '已取消' };
       }
       case 'phoneUse': {
-        if (!isPluginEnabled('phone-use')) return { label: '「Phone-Use」插件已关闭，打开开关即可使用' };
         const goal = String(a.goal || '').trim();
-        if (!goal) return { label: '请说出要帮你在手机上执行的任务' };
-        toast(`控屏启动：${goal.slice(0, 18)}…`);
-        const curBot = getActiveBot();
-        const res = await runPhoneUseTask(goal, {
-          onStatus: msg => toast(msg, 3400),
-          onConfirm: msg => requestChatConfirm({
-            botId: curBot.id,
-            icon: 'shield',
-            provider: '手机控屏 · 安全确认',
-            title: '请确认敏感手机操作',
-            meta: goal.slice(0, 32),
-            badge: '敏感拦截',
-            detail: msg,
-            rejectLabel: '取消操作',
-            approveLabel: '允许继续'
-          }),
-          onNeedAi: () => openAiSettingsDialog(),
-          onNoteSaved: () => refreshWorkspace()
-        });
-        return { label: res.summary || (res.ok ? '控屏完成' : '控屏已暂停') };
+        if (!goal) return { label: '请告诉我需要在其他手机应用里执行什么操作' };
+        const res = await executePhoneUseGoal(goal, { bot: getActiveBot() });
+        return { label: res.summary || (res.ok ? '手机控屏已完成' : '手机控屏已暂停') };
       }
       case 'aiSettings': {
-        openAiSettingsDialog();
+        openAccountsSheet();
         return { label: 'AI 设置' };
       }
       default:
@@ -4225,25 +4496,77 @@ command = createCommandController({
   }
 });
 
-$('#intent-cmd-btn')?.addEventListener('click', () => command.openBar({ listen: false }));
-$('#intent-mic')?.addEventListener('click', () => command.openBar({ listen: true }));
+$('#intent-cmd-btn')?.addEventListener('click', () => { closeIntent(false); command.openBar({ listen: false }); });
+$('#cmd-add')?.addEventListener('click', () => {
+  haptic('light');
+  command.closeBar();
+  const pane = currentPane();
+  if (!$('#reader')?.classList.contains('active') && (pane === 'knowledge' || pane === 'graph')) {
+    $('#btn-new-note')?.click();
+  } else {
+    $('#file-input')?.click();
+  }
+});
+$('#cmd-input')?.addEventListener('input', e => {
+  $('#cmd-send')?.classList.toggle('ready', !!String(e.target?.value || '').trim());
+});
+for (const searchId of ['#search', '#note-search', '#graph-search']) {
+  $(searchId)?.addEventListener('keydown', e => {
+    if (e.key !== 'Enter') return;
+    const raw = String(e.target?.value || '').trim();
+    if (!raw) return;
+    const parsed = parseNaturalCommands(raw, { reading: false, pane: currentPane() });
+    if (parsed.length && parsed.some(o => o.op !== 'search')) {
+      e.preventDefault();
+      e.target.value = '';
+      if (searchId === '#search') closeShelfFind();
+      else if (searchId === '#note-search') setKnowledgeFind(false);
+      else if (searchId === '#graph-search') setGraphSearch(false);
+      command.run(raw);
+    }
+  });
+}
+document.addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    closeIntent(false);
+    command.openBar({ listen: false });
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'm') {
+    e.preventDefault();
+    command.run('小窗模式');
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && ['1', '2', '3'].includes(e.key) && $('#library')?.classList.contains('active')) {
+    e.preventDefault();
+    const map = { '1': 'shelf', '2': 'knowledge', '3': 'graph' };
+    showPane(map[e.key], { whisper: true });
+    return;
+  }
+  if (e.key === 'Tab' && engine && $('#reader')?.classList.contains('active') && !e.target?.matches?.('input, textarea, select')) {
+    e.preventDefault();
+    if ($('#panel')?.classList.contains('hidden')) openReaderPanel('toc');
+    else closeReaderPanel();
+  }
+});
 (function bindReaderCmdBar() {
   const bar = $('#reader-cmd-bar');
   if (!bar) return;
   let sx = 0, sy = 0, pid = null, fired = false, hold = null;
   const clear = () => { clearTimeout(hold); hold = null; };
   bar.addEventListener('pointerdown', e => {
-    if (e.button != null && e.button !== 0) return;
+    if (!isReaderSpaceActive() || e.button != null && e.button !== 0) return;
     sx = e.clientX; sy = e.clientY; pid = e.pointerId; fired = false;
     try { bar.setPointerCapture(e.pointerId); } catch {}
     clear();
     hold = setTimeout(() => {
       hold = null; fired = true;
-      command.openBar({ listen: speechSupported() });
+      command.openBar({ listen: false });
     }, 320);
   });
   bar.addEventListener('pointermove', e => {
-    if (pid !== e.pointerId) return;
+    if (!isReaderSpaceActive() || pid !== e.pointerId) return;
     if (sy - e.clientY > 18) {
       clear();
       if (!fired) { fired = true; command.openBar({ listen: false }); }
@@ -4252,7 +4575,7 @@ $('#intent-mic')?.addEventListener('click', () => command.openBar({ listen: true
     }
   });
   bar.addEventListener('pointerup', e => {
-    if (pid !== e.pointerId) return;
+    if (!isReaderSpaceActive() || pid !== e.pointerId) return;
     pid = null; clear();
   });
   bar.addEventListener('pointercancel', () => { pid = null; clear(); });
@@ -4261,37 +4584,75 @@ $('#intent-mic')?.addEventListener('click', () => command.openBar({ listen: true
     command.openBar({ listen: false });
   });
 })();
-$('#btn-reader-voice')?.addEventListener('click', () => { setBars(false); command.openBar({ listen: speechSupported() }); });
+$('#btn-reader-cmd')?.addEventListener('click', () => { setBars(false); command.openBar({ listen: false }); });
 
-/* ---------------- 零按钮 Z 轴空间入口（支持微信小程序静默微信登录） ---------------- */
 const AUTH_KEY = 'zone-auth';
+const ACCT_SKIP_KEY = 'zone-account-skipped';
 function getAuthUser() {
   try { return JSON.parse(localStorage.getItem(AUTH_KEY) || 'null'); } catch { return null; }
 }
-function syncAuthLabel() {
-  const u = getAuthUser();
-  const lbl = $('#intent-auth-label');
-  if (lbl) lbl.textContent = u ? (u.provider === 'wechat' ? '微信空间' : u.mode === 'guest' ? '本机空间' : u.name) : '本机空间';
+function isAccountGateReady() {
+  return true;
 }
-function openAuthGate() {
+function isAiGateReady() {
+  return hasUsableAccount() && allModelOptions().length > 0;
+}
+function isDesktopStandaloneReader() {
+  try { return new URLSearchParams(location.search).get('reader') === '1'; } catch { return false; }
+}
+function isLaunchGateSatisfied() {
+  if (isDesktopStandaloneReader()) return true;
+  return hasChosenLang() && isAccountGateReady() && isAiGateReady();
+}
+function syncAuthLabel() {
+  const cs = getCloudSession();
+  const u = getAuthUser();
+  const aiAcc = listAccounts().find(a => a.status === 'ready');
+  const aiDisplay = aiAcc ? (aiAcc.email || aiAcc.label || '') : '';
+  const display = aiDisplay || cs?.user?.displayName || cs?.user?.display_name || cs?.user?.name || cs?.user?.account || (u?.mode === 'account' ? (u.name || u.account) : '');
+  const lbl = $('#intent-auth-label');
+  if (lbl) lbl.textContent = display || t('profile.notSignedIn');
+  const profBtn = $('#btn-hub-profile');
+  if (profBtn) profBtn.textContent = (display ? display.trim().slice(0, 1).toUpperCase() : 'Z');
+}
+let _setGateStep = () => {};
+function openAuthGate(preferStep = '') {
   const gate = $('#auth-gate');
   if (!gate) return;
+  if (!isLaunchGateSatisfied()) {
+    document.documentElement.classList.add('gate-locked');
+  }
+  const step = preferStep || (!hasChosenLang() ? 'lang' : (!isAccountGateReady() ? 'account' : 'ai'));
+  _setGateStep(step);
   gate.classList.remove('entering', 'hidden');
 }
-function enterSpatialPortal(account = '', mode = 'guest', provider = 'local') {
+function unlockAppIfReady() {
   const gate = $('#auth-gate');
-  const clean = String(account || '').trim();
-  const user = mode === 'guest'
-    ? { name: '本机空间', account: '', mode: 'guest', provider: provider || 'local', at: Date.now() }
-    : { name: clean.includes('@') ? clean.split('@')[0] : clean, account: clean, mode: 'account', provider: provider || 'account', at: Date.now() };
-  try { localStorage.setItem(AUTH_KEY, JSON.stringify(user)); } catch {}
+  if (!isLaunchGateSatisfied()) {
+    document.documentElement.classList.add('gate-locked');
+    return false;
+  }
+  document.documentElement.classList.remove('gate-locked');
+  applyI18nToDom(document);
   syncAuthLabel();
   if (gate && !gate.classList.contains('hidden')) {
     gate.classList.add('entering');
-    setTimeout(() => { gate.classList.add('hidden'); gate.classList.remove('entering'); }, 260);
+    setTimeout(() => { gate.classList.add('hidden'); gate.classList.remove('entering'); }, 240);
+  }
+  renderAgentHub();
+  return true;
+}
+function enterSpatialPortal(account = '', mode = 'account', provider = 'cloud') {
+  const clean = String(account || '').trim();
+  if (mode === 'account' && clean) {
+    const user = { name: clean.includes('@') ? clean.split('@')[0] : clean, account: clean, mode: 'account', provider: provider || 'cloud', at: Date.now() };
+    try { localStorage.setItem(AUTH_KEY, JSON.stringify(user)); } catch {}
+  }
+  syncAuthLabel();
+  if (!unlockAppIfReady()) {
+    openAuthGate(!hasChosenLang() ? 'lang' : (!isAccountGateReady() ? 'account' : 'ai'));
   }
 }
-// 若从微信小程序内嵌打开并携带 wx_uid，实现真正的「零点击静默微信登录」
 (() => {
   try {
     const sp = new URLSearchParams(location.search);
@@ -4299,14 +4660,263 @@ function enterSpatialPortal(account = '', mode = 'guest', provider = 'local') {
     if (wxUid) enterSpatialPortal('微信读者', 'account', 'wechat');
   } catch {}
 })();
-$('#auth-gate')?.addEventListener('click', () => enterSpatialPortal('', 'guest', 'local'));
-$('#auth-portal')?.addEventListener('keydown', e => {
-  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); enterSpatialPortal('', 'guest', 'local'); }
-});
+
+const BOOT_ARC_BOTS = [
+  { shape: 'cobalt-pebble', accent: '#3C68CE', y: 18, s: 0.56, seed: 'arc-1' },
+  { shape: 'owl',           accent: '#7C52D8', y: 7,  s: 0.50, seed: 'arc-2' },
+  { shape: 'acorn',         accent: '#E85D9A', y: 2,  s: 0.68, seed: 'arc-3' },
+  { shape: 'moss',          accent: '#78C83C', y: -6, s: 1.00, seed: 'arc-4' },
+  { shape: 'terra-cloud',   accent: '#EE5D48', y: 3,  s: 0.68, seed: 'arc-5' },
+  { shape: 'pebble',        accent: '#F0922B', y: 8,  s: 0.48, seed: 'arc-6' },
+  { shape: 'sprite',        accent: '#5B5BE6', y: 18, s: 0.54, seed: 'arc-7' }
+];
+
+function renderBootArcHtml() {
+  return `<div class="zg-plush-arc">${BOOT_ARC_BOTS.map((b, idx) => `<span class="zg-arc-slot" style="--arc-i:${idx};--arc-y:${b.y}px;--arc-s:${b.s}">${renderBotSvg(b.shape, b.accent, b.seed, { styleMode: 'plush', avatarState: idx === 3 ? 'look_at_user' : 'idle' })}</span>`).join('')}</div>`;
+}
+
+function initOnboardingModelGate() {
+  const stepLangEl = $('#gate-step-lang');
+  const stepAcctEl = $('#gate-step-account');
+  const stepAiEl = $('#gate-step-ai');
+  const dot0 = $('#gate-dot-0');
+  const dot1 = $('#gate-dot-1');
+  const dot2 = $('#gate-dot-2');
+  const langNextBtn = $('#gate-lang-next');
+  const backLangBtn = $('#gate-back-lang');
+  const emailBox = $('#gate-email-box');
+  const otpBox = $('#gate-otp-box');
+  const emailInp = $('#gate-acct-email');
+  const acctErr = $('#gate-acct-err');
+  const acctSubmit = $('#gate-acct-submit');
+  const acctSkip = $('#gate-acct-skip');
+  const otpSub = $('#gate-otp-sub');
+  const otpHint = $('#gate-otp-hint');
+  const otpInp = $('#gate-acct-otp');
+  const otpErr = $('#gate-otp-err');
+  const otpSubmit = $('#gate-otp-submit');
+  const otpBack = $('#gate-otp-back');
+  const backAcctBtn = $('#gate-back-acct');
+  const acctBadge = $('#gate-acct-badge');
+  const aiList = $('#gate-ai-list');
+  const errEl = $('#gate-ai-err');
+  const continueBtn = $('#gate-ai-save');
+  const hero = $('#zg-hero');
+  if (hero) {
+    hero.innerHTML = renderBootArcHtml();
+  }
+
+  let pendingLang = getLang();
+  let pendingEmail = '';
+  let discoveredServers = getCloudSession()?.servers || [];
+  let panel = null;
+
+  const rebuildAiPanel = () => {
+    panel = renderAccountPanel(aiList, {
+      compact: true,
+      discoveredServers,
+      onEnterConnected: () => unlockAppIfReady(),
+      onError: msg => { if (errEl) { errEl.textContent = msg; errEl.classList.remove('hidden'); } },
+      onChange: () => { errEl?.classList.add('hidden'); syncAiState(); haptic('success'); }
+    });
+  };
+
+  const syncLangCards = () => {
+    document.querySelectorAll('#gate-lang-list [data-pick-lang]').forEach(btn => {
+      const on = btn.dataset.pickLang === pendingLang;
+      btn.classList.toggle('on', on);
+      btn.setAttribute('aria-checked', String(on));
+    });
+  };
+  const syncAiState = () => {
+    const ready = hasUsableAccount();
+    if (continueBtn) continueBtn.disabled = !ready;
+  };
+
+  const showEmailStage = () => {
+    emailBox?.classList.remove('hidden');
+    otpBox?.classList.add('hidden');
+    acctErr?.classList.add('hidden');
+    otpErr?.classList.add('hidden');
+    backLangBtn?.classList.toggle('hidden', stepAcctEl?.classList.contains('hidden'));
+    otpBack?.classList.add('hidden');
+  };
+
+  const showOtpStage = (email, hintCode = '') => {
+    pendingEmail = email;
+    emailBox?.classList.add('hidden');
+    otpBox?.classList.remove('hidden');
+    otpErr?.classList.add('hidden');
+    backLangBtn?.classList.add('hidden');
+    otpBack?.classList.remove('hidden');
+    if (otpSub) otpSub.textContent = t('gate.acct.codeSub', { email });
+    if (otpHint) {
+      if (hintCode) {
+        otpHint.textContent = t('gate.acct.localCodeHint', { code: hintCode });
+        otpHint.dataset.code = hintCode;
+        otpHint.classList.remove('hidden');
+      } else {
+        otpHint.textContent = '';
+        otpHint.dataset.code = '';
+        otpHint.classList.add('hidden');
+      }
+    }
+    if (otpInp) {
+      otpInp.value = '';
+      setTimeout(() => otpInp.focus(), 40);
+    }
+  };
+
+  document.querySelectorAll('#gate-lang-list [data-pick-lang]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      pendingLang = btn.dataset.pickLang === 'en' ? 'en' : 'zh-CN';
+      setLang(pendingLang);
+      applyI18nToDom(document);
+      syncLangCards();
+      if (!stepAiEl?.classList.contains('hidden')) rebuildAiPanel();
+      haptic('light');
+    });
+  });
+
+  _setGateStep = step => {
+    const mode = step === 'lang' ? 'lang' : 'ai';
+    stepLangEl?.classList.toggle('hidden', mode !== 'lang');
+    stepAcctEl?.classList.add('hidden');
+    stepAiEl?.classList.toggle('hidden', mode !== 'ai');
+    backLangBtn?.classList.add('hidden');
+    otpBack?.classList.add('hidden');
+    backAcctBtn?.classList.toggle('hidden', mode !== 'ai');
+    acctBadge?.classList.add('hidden');
+    dot1?.classList.add('hidden');
+    dot0?.classList.toggle('on', true);
+    dot2?.classList.toggle('on', mode === 'ai');
+    if (mode === 'ai') {
+      discoveredServers = getCloudSession()?.servers || discoveredServers;
+      rebuildAiPanel();
+    }
+    $('#auth-gate')?.setAttribute('data-step', mode);
+    syncLangCards();
+    syncAiState();
+  };
+
+  langNextBtn?.addEventListener('click', () => {
+    setLang(pendingLang);
+    applyI18nToDom(document);
+    haptic('medium');
+    _setGateStep('ai');
+  });
+  backLangBtn?.addEventListener('click', () => _setGateStep('lang'));
+  backAcctBtn?.addEventListener('click', () => _setGateStep('lang'));
+
+  const completeAccountStep = (account, provider, servers = []) => {
+    discoveredServers = Array.isArray(servers) ? servers : [];
+    enterSpatialPortal(account, 'account', provider);
+    if (!isAiGateReady()) _setGateStep('ai');
+  };
+
+  const submitEmail = async () => {
+    const email = String(emailInp?.value || '').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      if (acctErr) { acctErr.textContent = t('gate.acct.errEmail'); acctErr.classList.remove('hidden'); }
+      return;
+    }
+    acctErr?.classList.add('hidden');
+    if (acctSubmit) {
+      acctSubmit.disabled = true;
+      acctSubmit.textContent = t('gate.acct.sendingCode');
+    }
+    try {
+      const res = await sendEmailCode({ apiBase: getCloudApi(), email });
+      if (!res?.ok) {
+        if (acctErr) { acctErr.textContent = t('gate.acct.errEmail'); acctErr.classList.remove('hidden'); }
+        return;
+      }
+      haptic('light');
+      showOtpStage(email, res.localCode || res.devCode || '');
+    } finally {
+      if (acctSubmit) {
+        acctSubmit.disabled = false;
+        acctSubmit.textContent = t('gate.acct.continueBtn');
+      }
+    }
+  };
+
+  const submitOtp = async () => {
+    const code = String(otpInp?.value || '').replace(/\D+/g, '');
+    if (code.length !== 6) {
+      if (otpErr) { otpErr.textContent = t('gate.acct.errCode'); otpErr.classList.remove('hidden'); }
+      return;
+    }
+    otpErr?.classList.add('hidden');
+    if (otpSubmit) {
+      otpSubmit.disabled = true;
+      otpSubmit.textContent = t('gate.acct.verifying');
+    }
+    try {
+      const res = await verifyEmailCode({ apiBase: getCloudApi(), email: pendingEmail, code });
+      if (!res?.ok) {
+        if (otpErr) { otpErr.textContent = t('gate.acct.errCode'); otpErr.classList.remove('hidden'); }
+        return;
+      }
+      haptic('success');
+      completeAccountStep(res.session?.user?.account || pendingEmail, res.session?.localOnly ? 'local-email' : 'cloud', res.servers || []);
+      if (!res.session?.localOnly && getCloudApi()) {
+        syncNow({ apiBase: getCloudApi(), onApplied: reloadFromCloudSync }).catch(() => {});
+      }
+    } finally {
+      if (otpSubmit) {
+        otpSubmit.disabled = false;
+        otpSubmit.textContent = t('gate.acct.verifyBtn');
+      }
+    }
+  };
+
+  acctSubmit?.addEventListener('click', submitEmail);
+  emailInp?.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); submitEmail(); } });
+  otpSubmit?.addEventListener('click', submitOtp);
+  otpInp?.addEventListener('input', () => {
+    const digits = String(otpInp.value || '').replace(/\D+/g, '').slice(0, 6);
+    if (otpInp.value !== digits) otpInp.value = digits;
+    if (digits.length === 6) submitOtp();
+  });
+  otpHint?.addEventListener('click', () => {
+    const code = otpHint.dataset.code || '';
+    if (code && otpInp) {
+      otpInp.value = code;
+      submitOtp();
+    }
+  });
+  otpBack?.addEventListener('click', () => showEmailStage());
+  acctSkip?.addEventListener('click', () => {
+    try { localStorage.setItem(ACCT_SKIP_KEY, '1'); } catch {}
+    haptic('light');
+    if (!unlockAppIfReady()) _setGateStep('ai');
+  });
+
+  completeWebRedirectIfAny()
+    .then(acc => { if (acc) { panel?.redraw(); syncAiState(); openAuthGate('ai'); } })
+    .catch(err => {
+      openAuthGate('ai');
+      if (errEl) { errEl.textContent = String(err?.message || err); errEl.classList.remove('hidden'); }
+    });
+
+  continueBtn?.addEventListener('click', () => {
+    if (!isAiGateReady()) return;
+    haptic('success');
+    unlockAppIfReady();
+  });
+  window.addEventListener('zbot:accounts-changed', () => {
+    syncAiState();
+    const gateClosed = $('#auth-gate')?.classList.contains('hidden');
+    if (gateClosed && !isDesktopStandaloneReader() && !isAiGateReady()) openAuthGate('ai');
+  });
+}
+initOnboardingModelGate();
+applyI18nToDom(document);
 $('#btn-auth-account')?.addEventListener('click', () => openAuthGate());
 syncAuthLabel();
-if (!getAuthUser()) openAuthGate();
-// 启动时静默恢复已导入的本地自定义字体与自定义界面样式
+if (!isLaunchGateSatisfied()) openAuthGate();
+else document.documentElement.classList.remove('gate-locked');
 db.get('meta', 'custom-font').then(rec => { if (rec?.blob) applyCustomFontBlob(rec.blob, rec.name); }).catch(() => {});
 (() => {
   try {
@@ -4323,7 +4933,26 @@ db.get('meta', 'custom-font').then(rec => { if (rec?.blob) applyCustomFontBlob(r
 async function openDeepLink(uri) {
   const s = String(uri || '').trim();
   if (!s.startsWith('zone://')) return false;
-  enterSpatialPortal('', 'guest', 'local');
+  if (!isLaunchGateSatisfied() && !s.startsWith('zone://oauth/callback')) {
+    openAuthGate();
+    return false;
+  }
+  if (s.startsWith('zone://oauth/callback')) {
+    try {
+      const u = new URL(s);
+      const cid = (u.searchParams.get('connector') || '').trim();
+      const tok = (u.searchParams.get('token') || '').trim();
+      const acct = (u.searchParams.get('account') || '已授权').trim();
+      if (cid && tok) {
+        saveOAuthConnectionFromDeepLink({ connectorId: cid, token: tok, account: acct });
+        closeConnectAppsView();
+        renderAgentHub();
+        haptic('success');
+        toast(`已授权连接「${cid.toUpperCase()}」(${acct})`, 2600);
+        return true;
+      }
+    } catch {}
+  }
   const mBook = s.match(/^zone:\/\/open\/book\/(.+)$/);
   if (mBook) { await openBook(decodeURIComponent(mBook[1])); return true; }
   const mStack = s.match(/^zone:\/\/open\/stack\/(.+)$/);
@@ -4338,6 +4967,8 @@ async function openDeepLink(uri) {
   }
   const mApp = s.match(/^zone:\/\/open\/microapp\/(.+)$/);
   if (mApp) { return openMicroApp(decodeURIComponent(mApp[1])); }
+  const mPlug = s.match(/^zone:\/\/open\/plugin\/(.+)$/);
+  if (mPlug) { return openPluginBundle(decodeURIComponent(mPlug[1])); }
   if (s.startsWith('zone://open/voice')) {
     try {
       const u = new URL(s);
@@ -4368,7 +4999,6 @@ async function openDeepLink(uri) {
   }
   return false;
 }
-/* ---------------- Zone 2.0 苹果风 Agent 主画布 + 独立上下文多任务线程 ---------------- */
 const THREADS_KEY = 'zone-task-threads-v1';
 let taskThreads = (() => {
   try { const x = JSON.parse(localStorage.getItem(THREADS_KEY) || '[]'); return Array.isArray(x) ? x : []; } catch { return []; }
@@ -4378,12 +5008,44 @@ let activeGroupId = null;
 let newlyBornBotId = '';
 let pendingAttachments = [];
 let chatFindQuery = '';
+let imeComposingText = '';
+let isImeComposing = false;
+
+function resizeChatInput(el = $('#zone-chat-input')) {
+  if (!el || el.tagName !== 'TEXTAREA') return;
+  if (!el.value) {
+    if (el.style.height) el.style.height = '';
+    return;
+  }
+  el.style.height = 'auto';
+  const nextH = Math.min(136, Math.max(36, el.scrollHeight));
+  el.style.height = `${nextH}px`;
+}
 
 function updateSendBtnState() {
   const btn = $('#zone-chat-send');
+  const inp = $('#zone-chat-input');
+  const capsule = inp?.closest('.agent-capsule');
   if (!btn) return;
-  const hasVal = !!($('#zone-chat-input')?.value || '').trim() || pendingAttachments.length > 0;
-  btn.classList.toggle('ready', hasVal);
+  const rawVal = (inp?.value || '').trim();
+  const composing = !!imeComposingText.trim();
+  const hasVal = !!(rawVal || composing) || pendingAttachments.length > 0;
+  if (updateSendBtnState._lastHasVal !== hasVal) {
+    updateSendBtnState._lastHasVal = hasVal;
+    btn.classList.toggle('ready', hasVal);
+    if (capsule) capsule.classList.toggle('composing', hasVal);
+    btn.setAttribute('aria-disabled', hasVal ? 'false' : 'true');
+  }
+  const modal = $('#zone-chat-modal');
+  const busy = modal?.classList.contains('thinking');
+  const bot = getActiveBot();
+  if (bot && !busy) {
+    const want = hasVal ? 'listening' : 'idle';
+    if (updateSendBtnState._last !== want) {
+      updateSendBtnState._last = want;
+      try { applyAvatarStateToDom(want, bot.id); } catch {}
+    }
+  }
 }
 
 function renderPendingAttachments() {
@@ -4545,9 +5207,10 @@ function reloadFromCloudSync() {
   } catch {}
   renderAgentHub();
   if (!$('#zone-chat-modal')?.classList.contains('hidden')) {
+    const activeId = getActiveBot()?.id || '';
     const th = activeGroupId
       ? taskThreads.find(t => t.groupId === activeGroupId)
-      : (taskThreads.find(t => t.id === activeThreadId) || taskThreads.find(t => t.botId === getActiveBot().id && !t.groupId));
+      : (taskThreads.find(t => t.id === activeThreadId) || (activeId ? taskThreads.find(t => t.botId === activeId && !t.groupId) : null));
     if (th) renderChatBox(th);
   }
   renderLibrary();
@@ -4569,7 +5232,7 @@ function ensureActiveTaskThread(seedTitle, botId) {
     t = {
       id: `th-${Date.now().toString(36)}`,
       title: String(seedTitle || '新任务').trim().slice(0, 14),
-      botId: botId || getActiveBot().id,
+      botId: botId || getActiveBot()?.id || '',
       messages: [],
       updatedAt: Date.now()
     };
@@ -4597,9 +5260,10 @@ function closeBotChat() {
 function renderChatThreadsBar() {}
 
 function insertNewTopicDivider() {
+  const activeId = getActiveBot()?.id || '';
   const thread = activeGroupId
     ? taskThreads.find(t => t.groupId === activeGroupId)
-    : taskThreads.find(t => t.botId === getActiveBot().id && !t.groupId);
+    : (activeId ? taskThreads.find(t => t.botId === activeId && !t.groupId) : null);
   if (!thread || !thread.messages.filter(m => !m.internal).length) { toast('当前已是全新话题'); return; }
   const visible = thread.messages.filter(m => !m.internal);
   const last = visible[visible.length - 1];
@@ -4626,6 +5290,7 @@ function cardIconSvg(icon) {
 
 function getOrCreateBotThread(botId) {
   const bot = listBots().find(b => b.id === botId) || getActiveBot();
+  if (!bot) return { bot: null, thread: null };
   let thread = taskThreads.find(t => t.botId === bot.id);
   if (!thread) {
     thread = { id: `th-${bot.id}`, title: bot.name, botId: bot.id, messages: [], updatedAt: Date.now() };
@@ -4634,8 +5299,86 @@ function getOrCreateBotThread(botId) {
   return { bot, thread };
 }
 
+function findChatCard(botId, cardId) {
+  const { thread } = getOrCreateBotThread(botId);
+  const msg = thread?.messages?.find(m => m.role === 'card' && m.card?.id === cardId);
+  return { thread, card: msg?.card || null };
+}
+
+const DEVICE_STATUS_LABEL = {
+  created: '排队中', running: '执行中', recovering: '恢复中', verifying: '验收中',
+  completed: '已验证完成', failed: '未通过验收', blocked: '需要处理', cancelled: '已取消'
+};
+const DEVICE_BLOCK_HINT = {
+  SUBSCRIPTION_AUTH: '订阅登录状态已过期，请重新验证订阅账号后点「重试」。',
+  SUBSCRIPTION_QUOTA: '当前模型的周期订阅额度已用满，请在顶部模型栏切换其他订阅模型后点「重试」。',
+  SUBSCRIPTION_RATE_LIMIT: '当前订阅模型请求较密集，请稍候片刻或切换其他订阅模型后点「重试」。',
+  SUBSCRIPTION_NETWORK: '连接订阅服务超时，请确认网络正常后点「重试」。'
+};
+
+function startDeviceTaskForBot(bot, goal) {
+  const cfg = botAiConfig(bot);
+  if (!cfg) {
+    openAuthGate('ai');
+    return { label: t('bot.ai.noAccount') };
+  }
+  const card = postChatCard(bot.id, {
+    kind: 'result', icon: 'search', provider: bot.name, status: 'Running', statusTone: '',
+    title: goal, meta: cfg.model, badge: t('task.running'), detail: t('task.planning')
+  });
+  const task = createDeviceTask({
+    botId: bot.id, botName: bot.name, goal,
+    persona: String(bot.rules || bot.role || ''),
+    grants: Array.isArray(bot.grants) ? bot.grants : undefined,
+    aiOverride: { accountId: cfg.accountId, model: cfg.model },
+    cardId: card?.id || ''
+  });
+  runDeviceTask(task.id, deviceTaskCardUpdater(bot.id, card?.id));
+  return { label: t('task.started') };
+}
+
+function deviceTaskCardUpdater(botId, cardId) {
+  let reportPosted = false;
+  return task => {
+    if (!task) return;
+    const { thread, card } = findChatCard(botId, cardId);
+    const lines = (task.steps || []).slice(-5).map(s => {
+      if (s.tool === 'web_search') return `${s.ok ? '✓' : '✗'} 搜索：${s.arguments?.query || ''}${s.ok ? `（${s.result?.results?.length || 0} 条）` : ` — ${s.error}`}`;
+      if (s.tool === 'read_page') return `${s.ok ? '✓' : '✗'} 阅读：${s.ok ? `[${s.sourceIndex}] ${s.result?.title || ''}` : `${s.arguments?.url || ''} — ${s.error}`}`;
+      return `${s.ok ? '✓' : '·'} ${s.tool}${s.error ? ` — ${s.error}` : ''}`;
+    });
+    if (task.status === 'running' && task.finishRequested && !task.report) lines.push('… 正在撰写带引用的报告');
+    const v = task.verification;
+    if (v) lines.push(v.passed ? `验收通过：读取 ${v.sourcesRead} 个来源，引用 ${v.citedSources.length} 个，全部可追溯` : `验收未通过：${v.reasons.join('；')}`);
+    if (task.status === 'blocked') lines.push(DEVICE_BLOCK_HINT[task.error] || `任务受阻：${task.error}`);
+    if (card) {
+      Object.assign(card, {
+        status: task.status === 'completed' ? 'Verified' : task.status,
+        statusTone: task.status === 'completed' ? 'ok' : (['failed', 'blocked'].includes(task.status) ? 'warn' : ''),
+        badge: DEVICE_STATUS_LABEL[task.status] || task.status,
+        detail: lines.join('\n') || '正在规划…',
+        actionCmd: ['failed', 'blocked'].includes(task.status) ? `重试任务：${task.id}` : '',
+        aiConnect: false,
+        primaryLabel: ['failed', 'blocked'].includes(task.status) ? '重试' : ''
+      });
+    }
+    if (thread && task.report && ['completed', 'failed'].includes(task.status) && !reportPosted && !thread.messages.some(m => m.deviceTaskId === task.id)) {
+      reportPosted = true;
+      const srcList = (task.sources || []).map(s => `[${s.n}] ${s.title} — ${s.url}`).join('\n');
+      thread.messages.push({ role: 'assistant', content: `${task.report}\n\n—\n来源：\n${srcList}`, deviceTaskId: task.id, at: Date.now() });
+    }
+    if (thread) {
+      thread.updatedAt = Date.now();
+      saveTaskThreads();
+      if (activeThreadId === thread.id) renderChatBox(thread);
+    }
+    try { applyAvatarStateToDom(mapTaskStatusToAvatarState(task.status === 'running' ? 'running' : task.status), botId); } catch {}
+  };
+}
+
 function postChatCard(botId, spec = {}) {
-  const { bot, thread } = getOrCreateBotThread(botId || getActiveBot().id);
+  const { bot, thread } = getOrCreateBotThread(botId || getActiveBot()?.id || '');
+  if (!bot || !thread) return null;
   const card = {
     id: spec.id || `card-${uid()}`,
     kind: spec.kind || 'result',
@@ -4653,7 +5396,8 @@ function postChatCard(botId, spec = {}) {
     actionCmd: spec.actionCmd || '',
     secondaryLabel: spec.secondaryLabel ?? '',
     primaryLabel: spec.primaryLabel ?? '',
-    resolved: spec.resolved || ''
+    resolved: spec.resolved || '',
+    aiConnect: !!spec.aiConnect
   };
   thread.messages.push({ role: 'card', card, at: Date.now() });
   thread.updatedAt = Date.now();
@@ -4666,7 +5410,7 @@ function postChatCard(botId, spec = {}) {
 }
 
 function requestChatConfirm(spec = {}) {
-  const botId = spec.botId || getActiveBot().id;
+  const botId = spec.botId || getActiveBot()?.id || '';
   const card = postChatCard(botId, {
     kind: 'confirm',
     icon: spec.icon || 'shield',
@@ -4725,6 +5469,35 @@ function renderBubbleRichText(container, text) {
   if (last < str.length) container.appendChild(document.createTextNode(str.slice(last)));
 }
 
+function botAiConfig(bot) {
+  const own = bot?.ai?.accountId ? bot.ai : null;
+  if (own) {
+    const v = validateBinding(own);
+    if (v.ok || (v.reason === 'model-unavailable' && v.account)) return configForBinding(own, bot);
+  }
+  const def = getDefaultBinding();
+  if (def) {
+    if (bot?.id) updateBotAi(bot.id, def);
+    return configForBinding(def, bot);
+  }
+  const opts = allModelOptions();
+  if (opts.length) {
+    const fallback = { accountId: opts[0].accountId, model: opts[0].model };
+    if (bot?.id) updateBotAi(bot.id, fallback);
+    return configForBinding(fallback, bot);
+  }
+  return null;
+}
+
+function botBindingProblem(bot) {
+  if (!hasUsableAccount()) return t('bot.ai.noAccount');
+  if (bot?.ai?.accountId) {
+    const v = validateBinding(bot.ai);
+    if (v.reason && v.reason.startsWith('account-')) return t('bot.ai.accountUnavailable', { err: v.account?.lastError || v.reason });
+  }
+  return '';
+}
+
 function parseBotCardDirectives(raw) {
   let clean = String(raw || '');
   const cards = [];
@@ -4776,6 +5549,18 @@ function parseBotCardDirectives(raw) {
   });
   clean = clean.replace(/\[\[NEWS_PUSH(?::[^\]]*)?\]\]/g, () => {
     cards.push({ kind: 'news_ref' });
+    return '';
+  });
+  clean = clean.replace(/\[\[PHONE_USE:([^\]]+)\]\]/gi, (_, goal) => {
+    cards.push({ kind: 'phone_use_ref', goal: String(goal || '').trim() });
+    return '';
+  });
+  clean = clean.replace(/\[\[COMPUTER_USE:([^\]]+)\]\]/gi, (_, goal) => {
+    cards.push({ kind: 'computer_use_ref', goal: String(goal || '').trim() });
+    return '';
+  });
+  clean = clean.replace(/\[\[RUN_TASK:([^\]]+)\]\]/gi, (_, goal) => {
+    cards.push({ kind: 'task_ref', goal: String(goal || '').trim() });
     return '';
   });
   return { text: clean.replace(/\n{3,}/g, '\n\n').trim(), cards };
@@ -5012,24 +5797,13 @@ function renderChatCardElement(card, thread) {
     bShare.textContent = '分享';
     bShare.onclick = () => shareReadingItem({ kind: card.kind, id: card.refId });
 
-    const bDock = document.createElement('button');
-    bDock.type = 'button';
-    bDock.className = 'chat-card-btn';
-    bDock.textContent = '吸附右缘';
-    bDock.onclick = () => dockToRightEdge({
-      kind: card.kind,
-      id: card.refId,
-      title: card.title || '阅读卡片',
-      subtitle: card.meta || ''
-    });
-
     const bRead = document.createElement('button');
     bRead.type = 'button';
     bRead.className = 'chat-card-btn primary';
     bRead.textContent = card.kind === 'stack' ? '展开阅读' : '立即阅读';
     bRead.onclick = () => openEdgeDockedItem({ kind: card.kind, id: card.refId, title: card.title });
 
-    acts.append(bShare, bDock, bRead);
+    acts.append(bShare, bRead);
     el.appendChild(acts);
     wrap.appendChild(el);
     return wrap;
@@ -5144,9 +5918,10 @@ function renderChatCardElement(card, thread) {
         bPri.textContent = card.primaryLabel || (card.appId ? '立即打开' : '打开链接');
         bPri.onclick = () => {
           if (card.appId) openMicroApp(card.appId);
+          else if (card.aiConnect) openAccountsSheet();
           else if (card.kind === 'news') {
             if (aiConfigured()) chatWithActiveBot('请展开并深入解读刚才推送的今日重点动态');
-            else openAiSettingsDialog();
+            else openAccountsSheet();
           } else if (card.actionCmd) command.run(card.actionCmd);
           else if (card.url) window.open(card.url, '_blank', 'noopener');
         };
@@ -5179,23 +5954,25 @@ function renderGroupMentionBar(group) {
   allBtn.onclick = () => addMention('所有人');
   bar.appendChild(allBtn);
   for (const b of members) {
+    const lbl = b.name || 'Bot';
     const chip = document.createElement('button');
     chip.type = 'button';
     chip.className = 'group-mention-chip';
-    chip.textContent = `@${b.name}`;
-    chip.onclick = () => addMention(b.name);
+    chip.textContent = `@${lbl}`;
+    chip.onclick = () => addMention(lbl);
     bar.appendChild(chip);
   }
 }
 
-function renderChatBox(thread, pendingText = '') {
+function renderChatBox(thread, pendingText = '', groupWorkingBots = null) {
   const modal = $('#zone-chat-modal');
   const listEl = $('#zone-chat-messages');
   if (!modal || !listEl) return;
   const bots = listBots();
   const isGroup = !!thread?.groupId;
   const group = isGroup ? listGroups().find(g => g.id === thread.groupId) : null;
-  const bot = !isGroup ? (bots.find(b => b.id === (thread?.botId || getActiveBot().id)) || getActiveBot()) : getActiveBot();
+  const bot = !isGroup ? (bots.find(b => b.id === (thread?.botId || getActiveBot()?.id)) || getActiveBot()) : getActiveBot();
+  if (!isGroup && !bot) return;
   const avEl = $('#chat-head-av');
   const nameEl = $('#chat-head-name');
   const inp = $('#zone-chat-input');
@@ -5210,8 +5987,11 @@ function renderChatBox(thread, pendingText = '') {
   } else {
     modal.style.setProperty('--bot-accent', bot.accent || '#007AFF');
     if (avEl) avEl.innerHTML = renderBotSvg(bot.shape, bot.accent, bot.id);
-    if (nameEl) nameEl.textContent = bot.name;
-    if (inp) inp.placeholder = `给 ${bot.name} 发消息…`;
+    if (nameEl) {
+      nameEl.textContent = bot.name || '';
+      nameEl.classList.toggle('hidden', !bot.name);
+    }
+    if (inp) inp.placeholder = bot.name ? `给 ${bot.name} 发消息…` : '发消息，或直接说话…';
     renderBotMountedBar(bot);
   }
 
@@ -5220,6 +6000,7 @@ function renderChatBox(thread, pendingText = '') {
   const visibleMsgs = (thread?.messages || []).filter(m => {
     if (m.internal) return false;
     if (!qFind) return true;
+    if (m.role === 'assign') return false;
     const hay = `${m.content || ''} ${m.card?.title || ''} ${m.card?.detail || ''} ${(m.attachments || []).map(a => a.name).join(' ')}`.toLowerCase();
     return hay.includes(qFind);
   });
@@ -5251,7 +6032,7 @@ function renderChatBox(thread, pendingText = '') {
   } else {
     let lastTs = 0;
     for (const m of allMsgs) {
-      if (m.at && m.role !== 'divider' && m.role !== 'handoff' && (!lastTs || m.at - lastTs > 900000)) {
+      if (m.at && m.role !== 'divider' && m.role !== 'handoff' && m.role !== 'assign' && (!lastTs || m.at - lastTs > 900000)) {
         const tsEl = document.createElement('div');
         tsEl.className = 'chat-ts';
         tsEl.textContent = formatShortTime(m.at);
@@ -5265,6 +6046,50 @@ function renderChatBox(thread, pendingText = '') {
         listEl.appendChild(div);
         continue;
       }
+      if (m.role === 'assign') {
+        const assignedBots = (m.botIds || []).map(id => bots.find(b => b.id === id)).filter(Boolean);
+        if (assignedBots.length) {
+          const wrap = document.createElement('div');
+          wrap.className = 'chat-assign-wrap';
+          const bar = document.createElement('div');
+          bar.className = 'chat-assign-bar';
+          const lbl = document.createElement('span');
+          lbl.className = 'chat-assign-lbl';
+          lbl.textContent = t('chat.assignedTo');
+          bar.appendChild(lbl);
+          assignedBots.forEach((ab, i) => {
+            if (i > 0) {
+              const sep = document.createElement('span');
+              sep.className = 'chat-assign-sep';
+              sep.textContent = i === assignedBots.length - 1 ? t('chat.and') : '、';
+              bar.appendChild(sep);
+            }
+            const chip = document.createElement('span');
+            chip.className = 'chat-assign-bot';
+            const ico = document.createElement('span');
+            ico.className = 'chat-assign-ico';
+            ico.innerHTML = renderBotSvg(ab.shape, ab.accent, ab.id);
+            const nm = document.createElement('span');
+            nm.textContent = ab.name || 'Bot';
+            chip.append(ico, nm);
+            bar.appendChild(chip);
+          });
+          if (m.at) {
+            const tm = document.createElement('span');
+            tm.className = 'chat-assign-time';
+            tm.textContent = formatShortTime(m.at);
+            bar.appendChild(tm);
+          }
+          const newSep = document.createElement('div');
+          newSep.className = 'chat-new-sep';
+          const newTag = document.createElement('span');
+          newTag.textContent = t('chat.newSep');
+          newSep.appendChild(newTag);
+          wrap.append(bar, newSep);
+          listEl.appendChild(wrap);
+        }
+        continue;
+      }
       if (m.role === 'handoff') {
         const hp = document.createElement('div');
         hp.className = 'chat-handoff-pill';
@@ -5272,31 +6097,167 @@ function renderChatBox(thread, pendingText = '') {
         listEl.appendChild(hp);
         continue;
       }
+      if (m.role === 'self_status') {
+        const sp = document.createElement('div');
+        sp.className = 'chat-self-done-pill';
+        sp.textContent = m.content || '已完成并自动停止';
+        listEl.appendChild(sp);
+        continue;
+      }
       if (m.role === 'card' && m.card) {
         listEl.appendChild(renderChatCardElement(m.card, thread));
         continue;
       }
       const row = document.createElement('div');
-      row.className = 'chat-row ' + (m.role === 'user' ? 'user' : 'bot');
+      row.className = 'chat-row ' + (m.role === 'user' ? 'user' : 'bot') + (m.selfDriven ? ' self-driven' : '');
+      if (m.streaming) row.dataset.liveRow = '1';
       const senderBot = m.role !== 'user' ? (bots.find(b => b.id === m.botId) || bot) : null;
       if (m.role !== 'user') {
         const av = document.createElement('div');
         av.className = 'chat-mini-av';
-        av.innerHTML = renderBotSvg(senderBot.shape, senderBot.accent, senderBot.id);
+        const avState = m.streaming ? (m.avatarPhase || 'thinking') : 'idle';
+        av.innerHTML = renderBotSvg(senderBot.shape, senderBot.accent, senderBot.id, { avatarState: avState });
         row.appendChild(av);
       }
+      const raw = String(m.content || '').replace(/^<think>[\s\S]*?<\/think>\s*/i, '').trim();
       const bub = document.createElement('div');
-      bub.className = 'chat-bubble' + (m.streaming ? ' streaming' : '');
-      if (Array.isArray(m.liveSteps) && m.liveSteps.length) {
-        const stepBar = document.createElement('div');
-        stepBar.className = 'chat-live-steps';
-        for (const st of m.liveSteps) {
-          const pill = document.createElement('span');
-          pill.className = 'chat-step-pill' + (st.done ? ' done' : '');
-          pill.textContent = (st.done ? '✓ ' : '· ') + (st.label || st.tool || '工具');
-          stepBar.appendChild(pill);
+      bub.className = 'chat-bubble' + (m.streaming ? ' streaming' : '') + (m.streaming && !raw ? ' is-thinking-only' : '');
+      if (m.streaming) bub.dataset.liveBubble = '1';
+
+      const traceSteps = m.streaming ? (m.liveSteps || []) : (m.trace?.steps || []);
+      const tracePlan = m.streaming ? (m.tracePlan || []) : (m.trace?.plan || []);
+      const traceThought = String(m.streaming ? (m.traceThought || '') : (m.trace?.thought || '')).trim();
+      const showTrace = m.streaming || traceSteps.length > 0 || tracePlan.length > 0 || traceThought.length > 0;
+      if (showTrace && m.role !== 'user') {
+        const elapsedMs = m.streaming
+          ? Math.max(0, Date.now() - (m.startedAt || m.at || Date.now()))
+          : Number(m.trace?.elapsedMs || 0);
+        const secStr = elapsedMs >= 200 ? `${(elapsedMs / 1000).toFixed(1)}s` : '';
+      if (m.streaming) {
+          const box = document.createElement('div');
+          const hasDetails = traceSteps.length > 0 || tracePlan.length > 0 || traceThought.length > 0;
+          box.className = 'chat-agent-trace live-compact' + (hasDetails ? '' : ' live-minimal');
+          box.dataset.liveTrace = '1';
+          const head = document.createElement('div');
+          head.className = 'chat-trace-head';
+          const dot = document.createElement('span');
+          dot.className = 'chat-trace-dot';
+          const lbl = document.createElement('span');
+          lbl.className = 'chat-trace-label';
+          lbl.dataset.liveStatus = '1';
+          lbl.textContent = String(m.statusText || '正在思考…').trim();
+          const tm = document.createElement('span');
+          tm.className = 'chat-trace-time';
+          tm.dataset.liveTimer = '1';
+          tm.textContent = secStr;
+          const chev = document.createElement('span');
+          chev.className = 'chat-trace-chev';
+          chev.textContent = '▾';
+          head.append(dot, lbl, tm, chev);
+          head.onclick = () => { if (!box.classList.contains('live-minimal')) box.classList.toggle('live-compact'); };
+          box.appendChild(head);
+          const ol = document.createElement('ol');
+          ol.className = 'chat-trace-plan' + (tracePlan.length ? '' : ' hidden');
+          ol.dataset.livePlan = '1';
+          ol.dataset.sig = JSON.stringify(tracePlan);
+          for (const pItem of tracePlan) {
+            const li = document.createElement('li');
+            li.textContent = pItem;
+            ol.appendChild(li);
+          }
+          box.appendChild(ol);
+          const stList = document.createElement('div');
+          stList.className = 'chat-trace-steps' + (traceSteps.length ? '' : ' hidden');
+          stList.dataset.liveSteps = '1';
+          stList.dataset.sig = JSON.stringify(traceSteps.map(s => [s.id, s.tool, s.label, !!s.done, s.ok, s.ms]));
+          for (const st of traceSteps) {
+            const item = document.createElement('div');
+            item.className = 'chat-trace-step ' + (st.done ? (st.ok === false ? 'err' : 'done') : 'running');
+            const ico = document.createElement('span');
+            ico.className = 'chat-trace-step-ico';
+            ico.textContent = st.done ? (st.ok === false ? '!' : '✓') : '·';
+            const txt = document.createElement('span');
+            txt.textContent = st.label || st.tool || '执行步骤';
+            item.append(ico, txt);
+            if (st.done && st.ms > 0) {
+              const msEl = document.createElement('span');
+              msEl.className = 'chat-trace-step-ms';
+              msEl.textContent = st.ms >= 1000 ? `${(st.ms / 1000).toFixed(1)}s` : `${st.ms}ms`;
+              item.appendChild(msEl);
+            }
+            stList.appendChild(item);
+          }
+          box.appendChild(stList);
+          const th = document.createElement('div');
+          th.className = 'chat-trace-thought' + (traceThought ? '' : ' hidden');
+          th.dataset.liveThought = '1';
+          th.textContent = traceThought;
+          box.appendChild(th);
+          bub.appendChild(box);
+        } else {
+          const det = document.createElement('details');
+          det.className = 'chat-agent-trace done';
+          const sum = document.createElement('summary');
+          sum.className = 'chat-trace-head';
+          const dot = document.createElement('span');
+          dot.className = 'chat-trace-dot';
+          const lbl = document.createElement('span');
+          lbl.className = 'chat-trace-label';
+          lbl.textContent = traceSteps.length
+            ? `Planning & Observing · ${traceSteps.length} step${traceSteps.length > 1 ? 's' : ''}`
+            : 'Thinking';
+          sum.append(dot, lbl);
+          if (secStr) {
+            const tm = document.createElement('span');
+            tm.className = 'chat-trace-time';
+            tm.textContent = secStr;
+            sum.appendChild(tm);
+          }
+          const chev = document.createElement('span');
+          chev.className = 'chat-trace-chev';
+          chev.textContent = '▾';
+          sum.appendChild(chev);
+          det.appendChild(sum);
+          if (tracePlan.length) {
+            const ol = document.createElement('ol');
+            ol.className = 'chat-trace-plan';
+            for (const pItem of tracePlan) {
+              const li = document.createElement('li');
+              li.textContent = pItem;
+              ol.appendChild(li);
+            }
+            det.appendChild(ol);
+          }
+          if (traceSteps.length) {
+            const stList = document.createElement('div');
+            stList.className = 'chat-trace-steps';
+            for (const st of traceSteps) {
+              const item = document.createElement('div');
+              item.className = 'chat-trace-step ' + (st.ok === false ? 'err' : 'done');
+              const ico = document.createElement('span');
+              ico.className = 'chat-trace-step-ico';
+              ico.textContent = st.ok === false ? '!' : '✓';
+              const txt = document.createElement('span');
+              txt.textContent = st.label || st.tool || '工具';
+              item.append(ico, txt);
+              if (st.ms > 0) {
+                const msEl = document.createElement('span');
+                msEl.className = 'chat-trace-step-ms';
+                msEl.textContent = st.ms >= 1000 ? `${(st.ms / 1000).toFixed(1)}s` : `${st.ms}ms`;
+                item.appendChild(msEl);
+              }
+              stList.appendChild(item);
+            }
+            det.appendChild(stList);
+          }
+          if (traceThought) {
+            const th = document.createElement('div');
+            th.className = 'chat-trace-thought';
+            th.textContent = traceThought;
+            det.appendChild(th);
+          }
+          bub.appendChild(det);
         }
-        bub.appendChild(stepBar);
       }
       if (Array.isArray(m.attachments) && m.attachments.length) {
         const imgs = m.attachments.filter(a => (a.kind === 'image' && a.dataUrl) || (a.kind === 'video' && a.thumb));
@@ -5320,40 +6281,49 @@ function renderChatBox(thread, pendingText = '') {
           bub.appendChild(fc);
         }
       }
-      const raw = String(m.content || '');
-      const thinkM = raw.match(/^<think>([\s\S]*?)<\/think>\s*([\s\S]*)$/);
-      if (thinkM) {
-        const det = document.createElement('details');
-        det.className = 'chat-think';
-        const sum = document.createElement('summary');
-        sum.textContent = '思考过程 ▾';
-        const tp = document.createElement('p');
-        tp.textContent = thinkM[1].trim();
-        det.append(sum, tp);
-        bub.appendChild(det);
-        renderBubbleRichText(bub, thinkM[2].trim());
+      if (m.role === 'user' && m.selfDriven) {
+        const sTag = document.createElement('div');
+        sTag.className = 'chat-self-tag';
+        sTag.textContent = `自主指令 · ${m.selfRound || 1}/${m.selfMaxRounds || 4}`;
+        bub.appendChild(sTag);
+      }
+      if (m.streaming) {
+        const bodyEl = document.createElement('div');
+        bodyEl.className = 'chat-live-body' + (raw ? '' : ' hidden');
+        bodyEl.dataset.liveBody = '1';
+        bodyEl.dataset.lastRaw = raw;
+        if (raw) {
+          renderBubbleRichText(bodyEl, raw);
+          const caret = document.createElement('span');
+          caret.className = 'chat-stream-caret';
+          bodyEl.appendChild(caret);
+        }
+        bub.appendChild(bodyEl);
       } else if (raw) {
         renderBubbleRichText(bub, raw);
-      } else if (m.streaming) {
-        const waitEl = document.createElement('span');
-        waitEl.className = 'chat-stream-wait';
-        waitEl.textContent = m.statusText || '思考中…';
-        bub.appendChild(waitEl);
       }
-      if (m.streaming && raw) {
-        const caret = document.createElement('span');
-        caret.className = 'chat-stream-caret';
-        bub.appendChild(caret);
-      }
-      if (m.needKey) {
+      if (m.retryText) {
+        const retryBtn = document.createElement('button');
+        retryBtn.type = 'button';
+        retryBtn.className = 'chat-cta';
+        retryBtn.textContent = '重新发送';
+        retryBtn.onclick = () => {
+          const textToRetry = m.retryText;
+          const idx = thread.messages.indexOf(m);
+          if (idx >= 0) thread.messages.splice(idx, 1);
+          chatWithActiveBot(textToRetry);
+        };
+        bub.appendChild(document.createElement('br'));
+        bub.appendChild(retryBtn);
+      } else if (m.needKey) {
         const cta = document.createElement('button');
         cta.type = 'button';
         cta.className = 'chat-cta';
-        cta.textContent = '配置我的 API Key';
-        cta.onclick = () => openAiSettingsDialog();
+        cta.textContent = t('acct.sheetTitle');
+        cta.onclick = () => openAccountsSheet();
         bub.appendChild(document.createElement('br'));
         bub.appendChild(cta);
-      } else if (m.role === 'assistant' && !m.pending && !m.streaming && raw.length >= 6) {
+      } else if (m.role === 'assistant' && !m.pending && !m.streaming && raw.length >= 48) {
         const targetBot = senderBot || bot;
         const saveBtn = document.createElement('button');
         saveBtn.type = 'button';
@@ -5383,10 +6353,129 @@ function renderChatBox(thread, pendingText = '') {
       }
       listEl.appendChild(row);
     }
+    if (Array.isArray(groupWorkingBots) && groupWorkingBots.length) {
+      const workRow = document.createElement('div');
+      workRow.className = 'chat-grp-working';
+      const avStack = document.createElement('div');
+      avStack.className = 'chat-grp-working-avs';
+      groupWorkingBots.slice(0, 3).forEach((wb, idx) => {
+        const item = document.createElement('span');
+        item.className = `chat-grp-work-av w-${idx}`;
+        item.innerHTML = renderBotSvg(wb.shape, wb.accent, wb.id);
+        avStack.appendChild(item);
+      });
+      const txt = document.createElement('span');
+      txt.className = 'chat-grp-working-txt';
+      const names = groupWorkingBots.slice(0, 2).map(wb => wb.name || 'Bot').join(t('chat.and'));
+      txt.textContent = `${names} ${t('chat.working')}`;
+      workRow.append(avStack, txt);
+      listEl.appendChild(workRow);
+    }
   }
   modal.classList.remove('hidden');
   updateSendBtnState();
   requestAnimationFrame(() => { listEl.scrollTop = listEl.scrollHeight; });
+}
+
+function syncLiveDraftDom(draft, thread = null) {
+  if (!draft) return;
+  const listEl = $('#zone-chat-messages');
+  if (!listEl) return;
+  const row = listEl.querySelector('[data-live-row="1"]');
+  if (!row) {
+    if (thread && activeThreadId === thread.id && !$('#zone-chat-modal')?.classList.contains('hidden')) {
+      renderChatBox(thread);
+    }
+    return;
+  }
+  const nearBottom = listEl.scrollHeight - listEl.scrollTop - listEl.clientHeight < 120;
+  const raw = String(draft.content || '').replace(/^<think>[\s\S]*?<\/think>\s*/i, '').trim();
+  const bub = row.querySelector('[data-live-bubble="1"]');
+  if (bub) bub.classList.toggle('is-thinking-only', !raw);
+
+  const traceSteps = draft.liveSteps || [];
+  const tracePlan = draft.tracePlan || [];
+  const traceThought = String(draft.traceThought || '').trim();
+  const hasDetails = traceSteps.length > 0 || tracePlan.length > 0 || traceThought.length > 0;
+  const traceBox = row.querySelector('[data-live-trace="1"]');
+  if (traceBox) traceBox.classList.toggle('live-minimal', !hasDetails);
+
+  const lblEl = row.querySelector('[data-live-status="1"]');
+  const statusStr = String(draft.statusText || '正在思考…').trim();
+  if (lblEl && lblEl.textContent !== statusStr) lblEl.textContent = statusStr;
+
+  const tmEl = row.querySelector('[data-live-timer="1"]');
+  if (tmEl && draft.startedAt) {
+    const elapsedMs = Math.max(0, Date.now() - draft.startedAt);
+    const secStr = elapsedMs >= 200 ? `${(elapsedMs / 1000).toFixed(1)}s` : '';
+    if (tmEl.textContent !== secStr) tmEl.textContent = secStr;
+  }
+
+  const planEl = row.querySelector('[data-live-plan="1"]');
+  if (planEl) {
+    const sig = JSON.stringify(tracePlan);
+    if (planEl.dataset.sig !== sig) {
+      planEl.dataset.sig = sig;
+      planEl.replaceChildren();
+      for (const pItem of tracePlan) {
+        const li = document.createElement('li');
+        li.textContent = pItem;
+        planEl.appendChild(li);
+      }
+      planEl.classList.toggle('hidden', !tracePlan.length);
+    }
+  }
+
+  const stepsEl = row.querySelector('[data-live-steps="1"]');
+  if (stepsEl) {
+    const sig = JSON.stringify(traceSteps.map(s => [s.id, s.tool, s.label, !!s.done, s.ok, s.ms]));
+    if (stepsEl.dataset.sig !== sig) {
+      stepsEl.dataset.sig = sig;
+      stepsEl.replaceChildren();
+      for (const st of traceSteps) {
+        const item = document.createElement('div');
+        item.className = 'chat-trace-step ' + (st.done ? (st.ok === false ? 'err' : 'done') : 'running');
+        const ico = document.createElement('span');
+        ico.className = 'chat-trace-step-ico';
+        ico.textContent = st.done ? (st.ok === false ? '!' : '✓') : '·';
+        const txt = document.createElement('span');
+        txt.textContent = st.label || st.tool || '执行步骤';
+        item.append(ico, txt);
+        if (st.done && st.ms > 0) {
+          const msEl = document.createElement('span');
+          msEl.className = 'chat-trace-step-ms';
+          msEl.textContent = st.ms >= 1000 ? `${(st.ms / 1000).toFixed(1)}s` : `${st.ms}ms`;
+          item.appendChild(msEl);
+        }
+        stepsEl.appendChild(item);
+      }
+      stepsEl.classList.toggle('hidden', !traceSteps.length);
+    }
+  }
+
+  const thEl = row.querySelector('[data-live-thought="1"]');
+  if (thEl && thEl.textContent !== traceThought) {
+    thEl.textContent = traceThought;
+    thEl.classList.toggle('hidden', !traceThought);
+    thEl.scrollTop = thEl.scrollHeight;
+  }
+
+  const bodyEl = row.querySelector('[data-live-body="1"]');
+  if (bodyEl && bodyEl.dataset.lastRaw !== raw) {
+    bodyEl.dataset.lastRaw = raw;
+    bodyEl.replaceChildren();
+    if (raw) {
+      renderBubbleRichText(bodyEl, raw);
+      const caret = document.createElement('span');
+      caret.className = 'chat-stream-caret';
+      bodyEl.appendChild(caret);
+      bodyEl.classList.remove('hidden');
+    } else {
+      bodyEl.classList.add('hidden');
+    }
+  }
+
+  if (nearBottom) listEl.scrollTop = listEl.scrollHeight;
 }
 
 function parseBotRelayDirectives(raw) {
@@ -5402,9 +6491,8 @@ function parseBotRelayDirectives(raw) {
 async function relayBotToBotMessage(fromBot, targetBot, messageText) {
   const { thread: targetThread } = getOrCreateBotThread(targetBot.id);
   const { thread: fromThread } = getOrCreateBotThread(fromBot.id);
-  fromThread.lastHandoff = { to: targetBot.name, text: messageText.slice(0, 60), at: Date.now() };
+  fromThread.lastHandoff = { to: targetBot.name || 'Bot', text: messageText.slice(0, 60), at: Date.now() };
   fromThread.updatedAt = Date.now();
-  // 记录为内部静默日志（internal: true），不打扰用户可见对话流
   targetThread.messages.push({
     role: 'user',
     content: `[来自同事 Bot「${fromBot.name}」的静默协作] ${messageText}`,
@@ -5412,7 +6500,8 @@ async function relayBotToBotMessage(fromBot, targetBot, messageText) {
     at: Date.now()
   });
   let reply = '';
-  if (aiConfigured()) {
+  const targetCfg = botAiConfig(targetBot);
+  if (targetCfg) {
     const sys = [
       targetBot.rules ? targetBot.rules : `你是 ${targetBot.name}。`,
       `你正在后台与同事 Bot「${fromBot.name}」静默协作，请直接给出精炼、可执行的结论或数据，供对方汇总汇报给用户。`
@@ -5421,9 +6510,9 @@ async function relayBotToBotMessage(fromBot, targetBot, messageText) {
       .filter(m => !m.needKey && (m.role === 'user' || m.role === 'assistant'))
       .slice(-8)
       .map(m => ({ role: m.role, content: m.content }));
-    reply = String(await aiComplete([{ role: 'system', content: sys }, ...recentTarget]) || '').trim();
+    reply = String(await aiComplete([{ role: 'system', content: sys }, ...recentTarget], targetCfg) || '').trim();
   } else {
-    reply = `（${targetBot.name} 已收到静默委托：${messageText}，配置 API Key 后可自动回复）`;
+    reply = `（${targetBot.name} 已收到静默委托：${messageText}，连接 AI 账号后可自动回复）`;
   }
   targetThread.messages.push({ role: 'assistant', content: reply, internal: true, at: Date.now() });
   targetThread.updatedAt = Date.now();
@@ -5518,10 +6607,10 @@ function openZoneMemorySheet(defaultScope = 'global') {
   });
 }
 
-async function runCloudByokAgent(bot, ctxMsgs, memoryCtx, extPlugs, rulesOverride = '') {
+async function runCloudAgent(bot, ctxMsgs, memoryCtx, extPlugs, rulesOverride = '') {
   const api = getCloudApi();
   if (!api) return null;
-  const cfg = getAiConfig();
+  const cfg = botAiConfig(bot) || getAiConfig();
   const mergedPlugs = [...(extPlugs || []), ...listAllConnectedMcpPlugins()];
   const connectedApps = listConnectedApps().map(c => ({ id: c.id, token: c.token, extra: c.extra || {} }));
   const skillBoost = buildEnabledSkillsPrompt();
@@ -5574,30 +6663,25 @@ async function chatWithActiveGroup(text, attachments = []) {
     taskThreads.unshift(thread);
   }
   activeThreadId = thread.id;
-  thread.messages.push({ role: 'user', content: q, ...(atts.length ? { attachments: atts } : {}), at: Date.now() });
-  thread.updatedAt = Date.now();
+  const nowTs = Date.now();
+  thread.messages.push({ role: 'user', content: q, ...(atts.length ? { attachments: atts } : {}), at: nowTs });
+
+  const mentionAll = /@(所有人|all|everyone)/i.test(q);
+  const mentioned = mentionAll ? [] : members.filter(b => q.includes(`@${b.name}`));
+  const queue = (mentioned.length ? mentioned : members).slice(0, 5);
+  if (queue.length) {
+    thread.messages.push({ role: 'assign', botIds: queue.map(b => b.id), at: nowTs });
+  }
+  thread.updatedAt = nowTs;
   saveTaskThreads();
 
-  if (!aiConfigured()) {
-    thread.messages.push({
-      role: 'assistant',
-      botId: members[0].id,
-      botName: members[0].name,
-      content: `群聊「${group.name}」已就绪（成员：${members.map(b => b.name).join('、')}）。填入你自己的 AI API Key（纯 BYOK）后，群内所有 Bot 就能按分工与 @ 提及协作回复啦。`,
-      needKey: true,
-      at: Date.now()
-    });
-    saveTaskThreads();
-    renderChatBox(thread);
-    renderBotRoster();
+  if (!hasUsableAccount()) {
+    openAuthGate('ai');
     return;
   }
 
-  // 解析 @ 指定 Bot；若未指定或 @所有人 则按群内成员顺序轮流协同
-  const mentionAll = /@(所有人|all|everyone)/i.test(q);
-  const mentioned = mentionAll ? [] : members.filter(b => q.includes(`@${b.name}`));
-  const queue = (mentioned.length ? mentioned : members).slice(0, 4);
   const respondedIds = new Set();
+  const queueBar = $('#zone-chat-queue');
 
   $('#zone-chat-modal')?.classList.add('thinking');
   try {
@@ -5620,10 +6704,21 @@ async function chatWithActiveGroup(text, attachments = []) {
       const b = queue[idx];
       if (respondedIds.has(b.id)) continue;
       respondedIds.add(b.id);
+      const remaining = queue.slice(idx + 1).filter(x => !respondedIds.has(x.id));
+      const workingSlice = [b, ...remaining.slice(0, 1)];
+      if (queueBar) {
+        if (remaining.length > 0) {
+          const tailBot = remaining[remaining.length - 1];
+          queueBar.textContent = t('chat.queueWait', { name: tailBot.name || 'Bot' });
+          queueBar.classList.remove('hidden');
+        } else {
+          queueBar.classList.add('hidden');
+        }
+      }
       const memCtx = await buildSecondBrainContext(b.id, q);
       const extPlugs = mountedExtPluginsFor(b.id);
       const useCloud = !hasVisualAtts && (isPluginMountedOnBot(b.id, 'mcp-bridge') || extPlugs.length > 0) && getCloudApi() && q.length >= 6;
-      renderChatBox(thread, `${b.name} ${useCloud ? '正在联网协同思考…' : '正在群内回复…'}`);
+      renderChatBox(thread, '', workingSlice);
       const peers = members.filter(x => x.id !== b.id).map(x => `${x.name}${x.rules ? `(${x.rules.slice(0, 20)})` : ''}`).join('、');
       const sysPrompt = [
         b.rules ? b.rules : `你是群聊中的智能体「${b.name}」。`,
@@ -5634,16 +6729,15 @@ async function chatWithActiveGroup(text, attachments = []) {
       ].filter(Boolean).join('\n');
       let rawAns = '';
       if (useCloud) {
-        const cloudData = await runCloudByokAgent(b, buildGroupCtx(false), memCtx, extPlugs, sysPrompt);
+        const cloudData = await runCloudAgent(b, buildGroupCtx(false), memCtx, extPlugs, sysPrompt);
         if (cloudData?.reply) {
-          const steps = Array.isArray(cloudData.steps) ? cloudData.steps : [];
-          rawAns = steps.length
-            ? `<think>已执行 ${steps.length} 次云端联网工具：\n${steps.map((st, i) => `${i + 1}. [${st.tool}] ${st.arg}\n${st.preview}`).join('\n\n')}</think>\n${cloudData.reply}`
-            : cloudData.reply;
+          rawAns = cloudData.reply;
         }
       }
       if (!rawAns) {
-        rawAns = String(await aiComplete([{ role: 'system', content: sysPrompt }, ...buildGroupCtx(true)]) || '').trim();
+        const memberCfg = botAiConfig(b);
+        if (!memberCfg) continue;
+        rawAns = String(await aiComplete([{ role: 'system', content: sysPrompt }, ...buildGroupCtx(true)], memberCfg) || '').trim();
       }
       if (!rawAns || /^\[\[PASS\]\]$/i.test(rawAns)) continue;
       const parsed = parseBotCardDirectives(rawAns);
@@ -5653,7 +6747,6 @@ async function chatWithActiveGroup(text, attachments = []) {
       for (const c of parsed.cards) {
         thread.messages.push({ role: 'card', card: { id: `card-${uid()}`, ...c }, at: Date.now() });
       }
-      // 若该 Bot 在群聊里 @ 了同群另一位尚未发言的 Bot，自动拉入本轮接力（最多 1 次接力防止死循环）
       if (handoffCount < 1 && parsed.text) {
         const nextPeer = members.find(x => x.id !== b.id && !respondedIds.has(x.id) && parsed.text.includes(`@${x.name}`));
         if (nextPeer) { queue.push(nextPeer); handoffCount++; }
@@ -5663,21 +6756,590 @@ async function chatWithActiveGroup(text, attachments = []) {
       renderChatBox(thread);
     }
   } catch (err) {
-    thread.messages.push({ role: 'assistant', botId: members[0].id, botName: members[0].name, content: `群聊连接模型失败：${err?.message || '请检查 API 设置'}`, needKey: true, at: Date.now() });
+    thread.messages.push({ role: 'assistant', botId: members[0].id, botName: members[0].name, content: `群聊连接模型失败：${err?.message || '请检查订阅连接'}`, needKey: true, at: Date.now() });
     saveTaskThreads();
     renderChatBox(thread);
   } finally {
+    if (queueBar) queueBar.classList.add('hidden');
     $('#zone-chat-modal')?.classList.remove('thinking');
     renderBotRoster();
   }
 }
 
-async function chatWithActiveBot(text, attachments = []) {
+let chatAvatarTimer = null;
+function setChatAvatarState(botId, state, revertMs = 0) {
+  try { applyAvatarStateToDom(state, botId); } catch {}
+  clearTimeout(chatAvatarTimer);
+  if (revertMs) chatAvatarTimer = setTimeout(() => { try { applyAvatarStateToDom('idle', botId); } catch {} }, revertMs);
+}
+
+let lastPhonePermPromptAt = 0;
+let pendingPhoneResumeCleanup = null;
+
+async function executePhoneUseGoal(goal, {
+  bot = getActiveBot(),
+  botCfg = null,
+  liveDraft = null,
+  paintLiveDraft = null,
+  handoffMemo = '',
+  verifyCriteria = '',
+  installedApps = null,
+  signal = null
+} = {}) {
+  const curBot = bot || getActiveBot();
+  const cfg = botCfg || (curBot ? botAiConfig(curBot) : null);
+  const thread = curBot ? taskThreads.find(t => t.botId === curBot.id && !t.groupId) : null;
+  let ownDraft = null;
+  const activeDraft = liveDraft || (() => {
+    if (!thread) return null;
+    ownDraft = {
+      role: 'assistant',
+      content: '',
+      streaming: true,
+      startedAt: Date.now(),
+      avatarPhase: 'executing',
+      statusText: 'Planning…',
+      liveSteps: [],
+      tracePlan: [],
+      traceThought: '',
+      at: Date.now()
+    };
+    thread.messages.push(ownDraft);
+    renderChatBox(thread);
+    return ownDraft;
+  })();
+  const repaint = () => {
+    if (paintLiveDraft) paintLiveDraft();
+    else if (activeDraft) syncLiveDraftDom(activeDraft, thread);
+  };
+  if (curBot) setChatAvatarState(curBot.id, 'executing');
+
+  const res = await runPhoneUseTask(goal, {
+    aiConfig: cfg,
+    handoffMemo,
+    verifyCriteria,
+    installedApps,
+    signal,
+    onStatus: msg => {
+      if (activeDraft) { activeDraft.statusText = msg; repaint(); }
+    },
+    onTasks: tasks => {
+      if (activeDraft && Array.isArray(tasks) && tasks.length) {
+        activeDraft.tracePlan = formatTasksForDisplay(tasks);
+        repaint();
+      }
+    },
+    onStep: st => {
+      if (!activeDraft) return;
+      const idx = activeDraft.liveSteps.findIndex(x => x.id === st.id);
+      if (idx >= 0) activeDraft.liveSteps[idx] = { ...activeDraft.liveSteps[idx], ...st };
+      else activeDraft.liveSteps.push({ ...st });
+      repaint();
+    },
+    onNeedPermission: async st => {
+      const now = Date.now();
+      if (now - lastPhonePermPromptAt < 15000) return false;
+      lastPhonePermPromptAt = now;
+      return requestChatConfirm({
+        botId: curBot?.id || '',
+        icon: 'phone',
+        provider: '手机控屏 · 权限引导',
+        title: st?.systemEnabled ? '需要重新激活无障碍服务' : '需要开启手机无障碍服务',
+        meta: goal.slice(0, 32),
+        badge: st?.systemEnabled ? '已休眠' : '需开启',
+        detail: st?.systemEnabled
+          ? '系统里已勾选无障碍，但服务刚被系统休眠。点下方进入系统无障碍页面，关闭再重新开启「Zone 手机控屏」，切回 Zbot 后会自动继续执行。'
+          : '跨应用操控其他手机软件需要开启「Zone 手机控屏」无障碍开关（若只需操作内置阅读器，直接说书名或导入即可，无需开启）。开启后切回 Zbot 将自动继续。',
+        rejectLabel: '暂不开启',
+        approveLabel: '去系统开启'
+      });
+    },
+    onConfirm: msg => requestChatConfirm({
+      botId: curBot?.id || '',
+      icon: 'shield',
+      provider: '安全确认',
+      title: '高风险操作确认',
+      meta: goal.slice(0, 32),
+      badge: '敏感确认',
+      detail: msg,
+      rejectLabel: '取消操作',
+      approveLabel: '确认继续'
+    }),
+    onNeedAi: () => openAccountsSheet(),
+    onNoteSaved: () => refreshWorkspace()
+  });
+
+  if (ownDraft && thread) {
+    const idx = thread.messages.indexOf(ownDraft);
+    if (idx >= 0) thread.messages.splice(idx, 1);
+  }
+
+  if (res?.reason === 'need-accessibility' && res.openedSettings && thread) {
+    if (pendingPhoneResumeCleanup) { try { pendingPhoneResumeCleanup(); } catch {} }
+    const deadline = Date.now() + 180000;
+    const onBack = async () => {
+      if (document.hidden) return;
+      cleanup();
+      if (Date.now() > deadline) return;
+      await wait(450);
+      const st2 = await getPhoneUseStatus().catch(() => null);
+      if (st2?.enabled) {
+        const res2 = await executePhoneUseGoal(goal, { bot: curBot, botCfg: cfg });
+        if (res2?.summary) {
+          thread.messages.push({ role: 'assistant', content: res2.summary, at: Date.now() });
+          saveTaskThreads();
+          renderChatBox(thread);
+        }
+      } else {
+        thread.messages.push({
+          role: 'assistant',
+          content: st2?.systemEnabled
+            ? '检测到系统无障碍服务仍处于休眠状态，请在「系统无障碍 → 已下载的应用 → Zone 手机控屏」里关闭再重新打开开关。若只是想使用内置阅读器，直接告诉我书名或让我打开阅读器即可，无需无障碍权限。'
+            : '检测到「Zone 手机控屏」无障碍开关尚未开启。若你需要操控其他 App，可随时开启后再告诉我；若只是操作内置阅读器或知识库，直接说需求就能马上执行。',
+          at: Date.now()
+        });
+        saveTaskThreads();
+        renderChatBox(thread);
+      }
+    };
+    const cleanup = () => {
+      document.removeEventListener('visibilitychange', onBack);
+      window.removeEventListener('focus', onBack);
+      pendingPhoneResumeCleanup = null;
+    };
+    pendingPhoneResumeCleanup = cleanup;
+    document.addEventListener('visibilitychange', onBack);
+    window.addEventListener('focus', onBack);
+  }
+
+  if (ownDraft && thread && res?.summary) {
+    thread.messages.push({
+      role: 'assistant',
+      content: res.summary,
+      trace: ownDraft.liveSteps.length ? { steps: ownDraft.liveSteps, plan: ownDraft.tracePlan, elapsedMs: Date.now() - ownDraft.startedAt } : undefined,
+      at: Date.now()
+    });
+    saveTaskThreads();
+    renderChatBox(thread);
+  }
+  return res;
+}
+
+function renderSelfDriveBar(session) {
+  const bar = $('#zone-self-drive-bar');
+  const txt = $('#zone-self-drive-text');
+  if (!bar || !txt) return;
+  if (!session || session.aborted) {
+    bar.classList.add('hidden');
+    txt.textContent = '';
+    return;
+  }
+  bar.classList.remove('hidden');
+  txt.textContent = session.statusText || `自主执行中 · 第 ${Math.max(1, session.round)}/${session.maxRounds} 轮`;
+}
+
+const selfDrive = createSelfDriveController({
+  onStateChange: renderSelfDriveBar
+});
+
+function abortActiveSelfDrive(reason = '已手动停止自主执行') {
+  const cur = selfDrive.getSession();
+  const stopped = selfDrive.stop(reason);
+  stopPhoneUse().catch(() => {});
+  if (stopped && cur?.botId) {
+    const th = taskThreads.find(t => t.botId === cur.botId && !t.groupId);
+    if (th) {
+      th.messages = th.messages.filter(m => !m.streaming);
+      th.messages.push({ role: 'self_status', content: reason, at: Date.now() });
+      th.updatedAt = Date.now();
+      saveTaskThreads();
+      if (activeThreadId === th.id && !$('#zone-chat-modal')?.classList.contains('hidden')) {
+        renderChatBox(th);
+      }
+    }
+  }
+  const inp = $('#zone-chat-input');
+  if (inp && stopped) {
+    inp.value = '';
+    resizeChatInput(inp);
+    updateSendBtnState();
+  }
+  return stopped;
+}
+
+async function animateAndDispatchSelfMessage({ bot, dispatch, session }) {
+  if (!bot || !dispatch?.message || !session || session.aborted) return;
+
+  if (dispatch.delaySec > 0) {
+    let left = dispatch.delaySec;
+    while (left > 0) {
+      if (session.aborted) return;
+      selfDrive.setStatus(`自主接力 · ${left}s 后发送（第 ${dispatch.round}/${dispatch.maxRounds} 轮）`);
+      await new Promise(resolve => {
+        session.timerId = setTimeout(resolve, 1000);
+      });
+      session.timerId = null;
+      left--;
+    }
+  }
+  if (session.aborted) return;
+
+  selfDrive.setStatus(`正在输入自主指令 · 第 ${dispatch.round}/${dispatch.maxRounds} 轮`);
+
+  const chatModal = $('#zone-chat-modal');
+  const inp = $('#zone-chat-input');
+  const sendBtn = $('#zone-chat-send');
+  const msg = dispatch.message;
+  const canShowTyping = !!(
+    chatModal &&
+    !chatModal.classList.contains('hidden') &&
+    !activeGroupId &&
+    getActiveBot()?.id === bot.id &&
+    inp
+  );
+
+  if (canShowTyping) {
+    const steps = Math.min(20, Math.max(4, Math.ceil(msg.length / 2)));
+    const interval = Math.min(28, Math.max(12, Math.floor(380 / steps)));
+    for (let i = 1; i <= steps; i++) {
+      if (session.aborted) {
+        inp.value = '';
+        resizeChatInput(inp);
+        updateSendBtnState();
+        return;
+      }
+      const end = Math.ceil((msg.length * i) / steps);
+      inp.value = msg.slice(0, end);
+      resizeChatInput(inp);
+      updateSendBtnState();
+      const g = document.querySelector('#zone-chat-modal .bot-chat-av .bot-glyph');
+      if (g) {
+        const driftX = Math.min(3.6, Math.max(-3.6, ((end % 14) - 7) * 0.45));
+        triggerBotGaze(g, driftX, 2.8, 900, driftX * 0.55, 1.8, driftX * 0.85);
+      }
+      await new Promise(r => setTimeout(r, interval));
+    }
+    if (session.aborted) {
+      inp.value = '';
+      resizeChatInput(inp);
+      updateSendBtnState();
+      return;
+    }
+    sendBtn?.classList.add('self-pulse');
+    await new Promise(r => setTimeout(r, 120));
+    sendBtn?.classList.remove('self-pulse');
+    inp.value = '';
+    resizeChatInput(inp);
+    updateSendBtnState();
+  }
+
+  if (session.aborted) return;
+  await chatWithActiveBot(msg, [], {
+    selfDriveContext: {
+      session,
+      round: dispatch.round,
+      maxRounds: dispatch.maxRounds
+    }
+  });
+}
+
+function buildAgentToolsForBot({ bot, botCfg, liveDraft, paintLiveDraft, installedApps = [], onScheduleSelfMessage = null, rootGoal = '', signal = null }) {
+  const tools = [
+    {
+      name: 'list_plugins_and_status',
+      label: '检查已挂载插件与运行状态',
+      description: 'Inspect all mounted built-in/external plugins, connected apps, library counts, Phone Use status, and desktop Z-Library status.',
+      async run() {
+        const allPlugs = listPlugins();
+        const mountedIds = getBotPlugins(bot.id);
+        const mounted = mountedIds.map(id => {
+          const hit = allPlugs.find(p => p.id === id);
+          if (hit) return { id: hit.id, name: hit.name, enabled: !!hit.enabled, desc: hit.desc || '' };
+          if (id === 'reading-cosmos') return { id: 'reading-cosmos', name: '阅读器', enabled: true, desc: '内置全格式离线阅读器 · 流 · 卡片堆 · 星海知识图谱' };
+          return { id, name: id, enabled: true, desc: '' };
+        });
+        const books = await db.all('books').catch(() => []);
+        const notes = await listNotes().catch(() => []);
+        const pu = await getPhoneUseStatus().catch(() => ({ available: false, enabled: false }));
+        return {
+          mountedPlugins: mounted,
+          installedPlugins: allPlugs.map(p => ({ id: p.id, name: p.name, enabled: !!p.enabled })),
+          connectedApps: listConnectedApps().map(c => c.name || c.id),
+          library: { books: books.length, stacks: listStacks().length, notes: notes.length },
+          phoneUse: { available: !!pu.available, enabled: !!pu.enabled, systemEnabled: !!pu.systemEnabled }
+        };
+      }
+    },
+    {
+      name: 'reader_list_library',
+      label: '查询阅读器书库',
+      description: 'List all books and card stacks currently stored in the built-in Reader plugin.',
+      async run() {
+        const books = await db.all('books').catch(() => []);
+        const stacks = listStacks();
+        return {
+          totalBooks: books.length,
+          books: books.slice(0, 30).map(b => ({
+            id: b.id,
+            title: b.title || '未命名',
+            author: b.author || '',
+            type: b.type || 'book',
+            progress: `${Math.round((Number(b.progress) || 0) * 100)}%`
+          })),
+          stacks: stacks.map(s => ({ name: s.name, count: (s.bookIds || []).length }))
+        };
+      }
+    },
+    {
+      name: 'reader_open_book',
+      label: '打开阅读器或指定书籍',
+      description: 'Open a book from the Reader library by title keyword, or pass empty arg to open the built-in Reader home directly. NEVER use phone_use for this.',
+      formatLabel: arg => arg ? `打开《${String(arg).slice(0, 20)}》` : '打开内置阅读器',
+      async run(arg) {
+        const query = String(arg || '').trim().replace(/[《》「」]/g, '');
+        const books = await db.all('books').catch(() => []);
+        if (query && !/^(?:阅读器|书库|首页|流)$/.test(query)) {
+          const scored = books
+            .map(b => ({ b, s: Math.max(fuzzyScore(query, b.title || ''), fuzzyScore(query, b.author || '') * 0.7) }))
+            .filter(x => x.s > 0.25)
+            .sort((a, b) => b.s - a.s);
+          if (scored.length) {
+            const hit = scored[0].b;
+            await openBotReaderSheet(bot, { initialPane: 'shelf', force: true });
+            await openBook(hit.id);
+            return `已直接在内置阅读器中为你打开《${hit.title}》。`;
+          }
+          return `本地书库中暂未找到匹配「${query}」的书（当前共 ${books.length} 本书：${books.slice(0, 6).map(b => `《${b.title}》`).join('、') || '空'}）。可调用 reader_search_and_download 搜索或 reader_import_books 导入本地文件。`;
+        }
+        await openBotReaderSheet(bot, { initialPane: 'shelf', force: true });
+        return `已为你直接打开内置阅读器（当前书库共 ${books.length} 本书）。`;
+      }
+    },
+    {
+      name: 'reader_import_books',
+      label: '导入书籍或网页文章',
+      description: 'Import an article URL directly into Reader (pass https://... as arg), or open the native file picker inside Reader to import local EPUB/PDF/DOCX/TXT/media files (pass empty arg).',
+      formatLabel: arg => /^https?:\/\//i.test(String(arg || '')) ? '抓取网页并导入阅读器' : '打开阅读器文件导入器',
+      async run(arg) {
+        const raw = String(arg || '').trim();
+        if (/^https?:\/\//i.test(raw)) {
+          const res = await importArticleUrl(raw);
+          await renderLibrary();
+          if (res?.id) {
+            await openBotReaderSheet(bot, { initialPane: 'shelf', force: true });
+            await openBook(res.id);
+            return `已抓取并导入文章《${res.title || raw}》，并为你直接打开阅读。`;
+          }
+          return `文章导入完成：${res?.title || raw}`;
+        }
+        await openBotReaderSheet(bot, { initialPane: 'shelf', force: true });
+        setTimeout(() => { $('#file-input')?.click(); }, 180);
+        return '已切换到内置阅读器并直接拉起系统文件选择器，选中本地 EPUB / PDF / DOCX / TXT 文件即可立即导入。';
+      }
+    },
+    {
+      name: 'reader_search_and_download',
+      label: '搜索并下载书籍到阅读器',
+      description: 'Search and download a book by title using local Z-Library CLI (on desktop), OPDS, or open book sources, then automatically import it into Reader.',
+      formatLabel: arg => `搜索并导入《${String(arg || '').slice(0, 18)}》`,
+      async run(arg) {
+        const query = String(arg || '').trim().replace(/[《》「」]/g, '');
+        if (!query) return '请提供要搜索的书名。';
+        const r = await findAndFetchBook(query);
+        if (!r?.ok || !r?.blob) return `未自动下载到《${query}》：${r?.error || '未找到匹配源'}`;
+        const imp = await importBlob(r.blob, r.filename || `${r.title || query}.epub`);
+        await renderLibrary();
+        if (imp?.id) {
+          await openBotReaderSheet(bot, { initialPane: 'shelf', force: true });
+          await openBook(imp.id);
+          return `已通过 ${r.source || '书源'} 自动下载并导入《${imp.title || r.title || query}》，现已直接为你打开阅读。`;
+        }
+        return `已下载并导入《${r.title || query}》到阅读器书库。`;
+      }
+    },
+    {
+      name: 'reader_switch_pane',
+      label: '切换流/知识/星海空间',
+      description: 'Switch the built-in Reader directly to "shelf" (流/书库), "knowledge" (知识/笔记), or "graph" (星海图谱).',
+      formatLabel: arg => {
+        const k = /星海|graph/i.test(String(arg)) ? '星海' : (/知识|笔记|knowledge/i.test(String(arg)) ? '知识' : '流');
+        return `切换到「${k}」空间`;
+      },
+      async run(arg) {
+        const raw = String(arg || '').trim();
+        const pane = /星海|图谱|graph/i.test(raw) ? 'graph' : (/知识|笔记|knowledge/i.test(raw) ? 'knowledge' : 'shelf');
+        await openBotReaderSheet(bot, { initialPane: pane, force: true });
+        return `已直接切换到内置阅读器的「${pane === 'graph' ? '星海' : pane === 'knowledge' ? '知识' : '流'}」空间。`;
+      }
+    },
+    {
+      name: 'reader_command',
+      label: '执行阅读器控制指令',
+      description: 'Run any built-in Reader / workspace command directly, such as "开墨水屏", "关墨水屏", "深色外观", "浅色外观", "小窗模式", "导出到 Obsidian".',
+      formatLabel: arg => `执行指令：${String(arg || '').slice(0, 20)}`,
+      async run(arg) {
+        const r = await command.run(String(arg || '').trim());
+        return r?.ok ? `指令已执行：${(r.labels || []).join('、') || arg}` : `未能识别该指令：${arg}`;
+      }
+    },
+    {
+      name: 'knowledge_search',
+      label: '检索星海知识库',
+      description: 'Search the user’s local 星海 Knowledge Graph notes and book highlights by keyword.',
+      formatLabel: arg => `检索知识库：${String(arg || '').slice(0, 18)}`,
+      async run(arg) {
+        const q = String(arg || '').trim().toLowerCase();
+        const notes = await listNotes().catch(() => []);
+        const hits = q
+          ? notes.filter(n => `${n.title || ''} ${n.body || ''} ${(n.tags || []).join(' ')}`.toLowerCase().includes(q)).slice(0, 8)
+          : notes.slice(0, 8);
+        return {
+          totalNotes: notes.length,
+          matches: hits.map(n => ({ title: n.title || '无标题', tags: n.tags || [], excerpt: String(n.body || '').slice(0, 160) }))
+        };
+      }
+    },
+    {
+      name: 'knowledge_save',
+      label: '写入星海知识库',
+      description: 'Save a structured note or insight into the user’s 星海 Knowledge Graph. Pass "title|body" or plain text.',
+      formatLabel: () => '存入星海知识库',
+      async run(arg) {
+        const raw = String(arg || '').trim();
+        const parts = raw.split('|');
+        const title = parts.length > 1 ? parts[0].trim().slice(0, 48) : raw.slice(0, 28);
+        const body = parts.length > 1 ? parts.slice(1).join('|').trim() : raw;
+        const note = await createNote({ title: title || 'Bot 笔记', body, tags: [bot?.name || 'Zbot'] });
+        await refreshWorkspace().catch(() => {});
+        return `已存入星海知识库笔记「${note.title}」。`;
+      }
+    },
+    {
+      name: 'web_search',
+      label: '联网检索公开信息',
+      description: 'Search public web sources (Wikipedia + Hacker News) for real-time factual information.',
+      formatLabel: arg => `联网检索：${String(arg || '').slice(0, 20)}`,
+      async run(arg) {
+        return DEVICE_TOOLS.web_search.run({ query: String(arg || '') });
+      }
+    },
+    {
+      name: 'read_page',
+      label: '抓取网页正文',
+      description: 'Read the full text of a public http/https URL returned by web_search or given by the user.',
+      formatLabel: arg => `读取网页：${String(arg || '').slice(0, 24)}`,
+      async run(arg) {
+        return DEVICE_TOOLS.read_page.run({ url: String(arg || '') });
+      }
+    },
+    {
+      name: 'phone_use',
+      label: 'Phone Use',
+      description: 'ONLY for operating external third-party Android apps outside Zbot (e.g., QQ, 微信, 小红书, 抖音, 美团, 12306, 高德, 日历). Pass a clear task string OR JSON {"goal":"exact steps & target app pkg","verifyCriteria":"how to verify success","handoffMemo":"text/facts to use"}. NEVER call this for built-in Reader, books, notes, or plugins!',
+      formatLabel: (arg, args) => {
+        const g = String(args?.goal || arg || '').trim();
+        return `Phone Use · ${g.slice(0, 22)}`;
+      },
+      async run(arg, args = {}, workflowCtx = {}) {
+        let parsedObj = args && typeof args === 'object' ? args : null;
+        if (!parsedObj && typeof arg === 'string' && arg.trim().startsWith('{')) {
+          try { parsedObj = JSON.parse(arg.trim()); } catch {}
+        }
+        const goalText = String(parsedObj?.goal || arg || '').trim();
+        const handoffMemo = [parsedObj?.handoffMemo || '', workflowCtx?.memo || ''].filter(Boolean).join('\n');
+        const verifyCriteria = String(parsedObj?.verifyCriteria || '').trim();
+        const res = await executePhoneUseGoal(goalText, {
+          bot,
+          botCfg,
+          liveDraft,
+          paintLiveDraft,
+          handoffMemo,
+          verifyCriteria,
+          installedApps,
+          signal
+        });
+        if (res?.ok && res?.summary) {
+          return {
+            __directReply: res.summary,
+            observation: JSON.stringify({
+              ok: true,
+              summary: res.summary,
+              steps: res.steps || 0,
+              memo: res.memo || '',
+              tasks: res.tasks || [],
+              deferred: res.deferred || []
+            }),
+            tasks: res.tasks || []
+          };
+        }
+        return res?.summary || (res?.ok ? '手机工作流执行完成' : '手机工作流已暂停');
+      }
+    },
+    {
+      name: 'self_message',
+      label: '自主发消息',
+      description: 'Visibly type and send a follow-up task message to yourself inside THIS Zbot chat window so you can autonomously chain the next step (e.g., another phone_use action or check) without waiting for the human. Pass JSON {"message":"exact next task","doneCriteria":"verifiable stop condition","maxRounds":4,"delaySec":0}. NEVER call this if the goal is already done or verified; NEVER repeat an already-sent message.',
+      formatLabel: (arg, args) => {
+        const m = String(args?.message || arg || '').trim();
+        return `自主发消息：${m.slice(0, 22)}`;
+      },
+      async run(arg, args = {}) {
+        let parsed = args && typeof args === 'object' ? args : null;
+        if (!parsed && typeof arg === 'string' && arg.trim().startsWith('{')) {
+          try { parsed = JSON.parse(arg.trim()); } catch {}
+        }
+        const message = String(parsed?.message || arg || '').trim();
+        const doneCriteria = String(parsed?.doneCriteria || '').trim();
+        const maxRounds = parsed?.maxRounds;
+        const delaySec = parsed?.delaySec;
+        const check = selfDrive.validateNextDispatch({
+          botId: bot.id,
+          rootGoal,
+          message,
+          doneCriteria,
+          maxRounds,
+          delaySec
+        });
+        if (!check.ok) {
+          return check.reason;
+        }
+        onScheduleSelfMessage?.(check);
+        return {
+          __directReply: `好的，我先在对话窗口给自己发下一条指令（第 ${check.dispatch.round}/${check.dispatch.maxRounds} 轮）：「${check.dispatch.message.slice(0, 48)}」`,
+          observation: `Scheduled self_message round ${check.dispatch.round}/${check.dispatch.maxRounds}: ${check.dispatch.message}`
+        };
+      }
+    }
+  ];
+
+  const connMap = [
+    { id: 'github', name: 'github_search_repos', label: '检索 GitHub 仓库', description: 'Search GitHub repositories via connected GitHub account.' },
+    { id: 'notion', name: 'notion_search', label: '检索 Notion 页面', description: 'Search pages/databases in connected Notion workspace.' },
+    { id: 'todoist', name: 'todoist_add_task', label: '添加 Todoist 待办', description: 'Create a task in connected Todoist account.' },
+    { id: 'discord', name: 'discord_send_message', label: '发送 Discord 频道消息', description: 'Post a message to connected Discord webhook.' }
+  ];
+  const connectedIds = new Set(listConnectedApps().map(c => c.id));
+  for (const c of connMap) {
+    if (!connectedIds.has(c.id)) continue;
+    tools.push({
+      name: c.name,
+      label: c.label,
+      description: c.description,
+      run: arg => callLocalConnectorTool(c.name, arg || '')
+    });
+  }
+  return tools;
+}
+
+async function chatWithActiveBot(text, attachments = [], opts = {}) {
   if (activeGroupId) { await chatWithActiveGroup(text, attachments); return; }
   const q = String(text || '').trim();
   const atts = Array.isArray(attachments) ? attachments : [];
   if (!q && !atts.length) return;
+  const selfCtx = opts?.selfDriveContext || null;
+  if (selfCtx?.session?.aborted) return;
   const bot = getActiveBot();
+  if (!bot) { openBotsFromHub({ startNew: true }); return; }
   let thread = taskThreads.find(t => t.botId === bot.id && !t.groupId);
   if (!thread) {
     thread = {
@@ -5690,11 +7352,19 @@ async function chatWithActiveBot(text, attachments = []) {
     taskThreads.unshift(thread);
   }
   activeThreadId = thread.id;
-  thread.messages.push({ role: 'user', content: q, ...(atts.length ? { attachments: atts } : {}), at: Date.now() });
+  if (selfCtx) {
+    selfDrive.setStatus(`自主执行中 · 第 ${selfCtx.round}/${selfCtx.maxRounds} 轮`);
+  }
+  thread.messages.push({
+    role: 'user',
+    content: q,
+    ...(atts.length ? { attachments: atts } : {}),
+    ...(selfCtx ? { selfDriven: true, selfRound: selfCtx.round, selfMaxRounds: selfCtx.maxRounds } : {}),
+    at: Date.now()
+  });
   thread.updatedAt = Date.now();
   saveTaskThreads();
 
-  // 自然语言直接记住或存入知识库（无需联网、零 Token 即可写入长久知识库）
   const memMatch = q.match(/^(?:帮我记住|请记住|记住|存入知识库|存进知识库|存入星海|存进星海)[：:\s]+([\s\S]+)$/);
   if (memMatch && memMatch[1].trim() && !atts.length) {
     const fact = memMatch[1].trim();
@@ -5714,7 +7384,6 @@ async function chatWithActiveBot(text, attachments = []) {
     return;
   }
 
-  // 离线兜底（仅当尚未配置真实 AI API Key 时触发；一旦接入真实 AI API，完全交给 Agent 工具指令自主调度，绝不硬编码抢占对话）
   if (!aiConfigured() && !atts.length && /^(?:(?:帮我|给我)?(?:看|拉取|发|打开|来一条?|开启?)?(?:今日|最新)?(?:新闻推送|科技新闻|前沿动态|每日情报))$/.test(q)) {
     await deliverNewsPushInChat(bot.id, { openChat: false });
     return;
@@ -5725,7 +7394,7 @@ async function chatWithActiveBot(text, attachments = []) {
     if (cards.length) {
       thread.messages.push({
         role: 'assistant',
-        content: `已为你准备好 ${cards.length} 张阅读卡片，轻点就能直接读、吸附屏幕右缘或分享到微信/QQ：`,
+        content: `已为你准备好 ${cards.length} 张阅读卡片，轻点就能直接阅读或分享到微信/QQ：`,
         at: Date.now()
       });
       for (const c of cards) {
@@ -5750,29 +7419,24 @@ async function chatWithActiveBot(text, attachments = []) {
     return;
   }
 
-  if (!aiConfigured()) {
-    thread.messages.push({
-      role: 'assistant',
-      content: `你好，我是 ${bot.name}。填上你的 AI API Key（优先支持 Gemini / OpenAI / Codex / Claude / OpenRouter / Grok，也支持本机 Codex CLI 桥接，纯 BYOK 零平台扣费）后，就能直接在这里和我连续对话并自主执行任务。`,
-      needKey: true,
-      at: Date.now()
-    });
-    saveTaskThreads();
-    renderChatBox(thread);
-    renderBotRoster();
+  const botCfg = botAiConfig(bot);
+  if (!botCfg) {
+    openAuthGate('ai');
     return;
   }
   const hasVisualAtts = atts.some(a => a.kind === 'image' || a.kind === 'video');
-  const memoryCtx = await buildSecondBrainContext(bot.id, q);
-  const extPlugs = mountedExtPluginsFor(bot.id);
-  const canUseCloudEngine = !hasVisualAtts && (isPluginMountedOnBot(bot.id, 'mcp-bridge') || extPlugs.length > 0) && !!getCloudApi() && (q.length >= 4 || extPlugs.length > 0);
+  const startedAt = Date.now();
   const liveDraft = {
     role: 'assistant',
     content: '',
     streaming: true,
-    statusText: hasVisualAtts ? '正在解析照片/视频内容…' : (canUseCloudEngine ? '思考与按需联网中…' : '思考中…'),
+    startedAt,
+    avatarPhase: 'thinking',
+    statusText: hasVisualAtts ? 'Observing media…' : 'Thinking…',
     liveSteps: [],
-    at: Date.now()
+    tracePlan: [],
+    traceThought: '',
+    at: startedAt
   };
   thread.messages.push(liveDraft);
   let rafPending = false;
@@ -5781,12 +7445,63 @@ async function chatWithActiveBot(text, attachments = []) {
     rafPending = true;
     requestAnimationFrame(() => {
       rafPending = false;
-      renderChatBox(thread);
+      syncLiveDraftDom(liveDraft, thread);
     });
   };
   renderChatBox(thread);
   $('#zone-chat-modal')?.classList.add('thinking');
+  setChatAvatarState(bot.id, 'thinking');
+  const updateLiveStatusInPlace = txt => {
+    const clean = String(txt || '').trim();
+    if (!clean || liveDraft.statusText === clean) return;
+    liveDraft.statusText = clean;
+    const lblEl = document.querySelector('#zone-chat-messages [data-live-status="1"]');
+    if (lblEl) lblEl.textContent = clean;
+    else paintLiveDraft();
+  };
+  const elapsedTimer = setInterval(() => {
+    if (!liveDraft.streaming) return;
+    const tmEl = document.querySelector('#zone-chat-messages [data-live-timer="1"]');
+    if (tmEl) {
+      const s = ((Date.now() - startedAt) / 1000).toFixed(1);
+      tmEl.textContent = `${s}s`;
+    }
+  }, 500);
+
+  let spokeOnce = false;
+  let pendingSelfCheck = null;
+  const activeSignal = selfCtx?.session?.abortController?.signal || null;
   try {
+    const [memoryCtx, allBooks, allNotes, phoneUseSt, installedApps] = await Promise.all([
+      buildSecondBrainContext(bot.id, q),
+      db.all('books').catch(() => []),
+      listNotes().catch(() => []),
+      getPhoneUseStatus().catch(() => ({ available: false, enabled: false })),
+      listInstalledPhoneApps().catch(() => [])
+    ]);
+    const extPlugs = mountedExtPluginsFor(bot.id);
+    const allPlugins = listPlugins();
+    const mountedBuiltinPlugs = getBotPlugins(bot.id).map(id => {
+      const hit = allPlugins.find(p => p.id === id);
+      if (hit) return hit;
+      if (id === 'reading-cosmos') return { id: 'reading-cosmos', name: '阅读器', enabled: true, desc: '内置全格式离线阅读器 · 流 · 卡片堆 · 星海知识图谱' };
+      return { id, name: id, enabled: true, desc: '' };
+    });
+    const connectedApps = listConnectedApps();
+    const selfAwareness = buildSelfAwarenessPrompt({
+      bot,
+      mountedPlugins: mountedBuiltinPlugs,
+      extPlugins: extPlugs,
+      connectedApps,
+      books: allBooks,
+      stacks: listStacks(),
+      notesCount: allNotes.length,
+      phoneUseStatus: phoneUseSt,
+      installedApps
+    });
+
+    const canUseCloudEngine = !hasVisualAtts && !providerById(botCfg.provider) && (isPluginMountedOnBot(bot.id, 'mcp-bridge') || extPlugs.length > 0) && !!getCloudApi() && (q.length >= 4 || extPlugs.length > 0);
+
     let startIdx = 0;
     for (let i = thread.messages.length - 2; i >= 0; i--) {
       if (thread.messages[i]?.role === 'divider') { startIdx = i + 1; break; }
@@ -5798,30 +7513,36 @@ async function chatWithActiveBot(text, attachments = []) {
     const peerHint = otherBots.length
       ? `你可后台静默联系的其他 Bot：${otherBots.map(b => `${b.name}${b.rules ? `(${b.rules.slice(0, 22)})` : ''}`).join('、')}。如任务需要交给某位 Bot 协同，可输出 [[MSG_BOT:对方Bot名|具体委托内容]]，系统会后台静默通讯并把结果交回给你，不会打扰用户。`
       : '';
-    const cardHint = '如需用户点击卡片确认后再执行关键任务，可在回复末尾另起一行输出 [[CONFIRM:标题|目标或链接|简短说明|确认后指令]]；如产出关键链接/PR/报告卡片，可输出 [[CARD:来源|标题|副标题|详情|https://链接]]；如需发送用户库里的书籍或卡片堆卡片，可输出 [[BOOK_CARD:书名关键词]] 或 [[STACK_CARD:卡片堆名称]]；如需在对话内推送今日新闻动态卡片，可输出 [[NEWS_PUSH]]。';
-    const combinedRules = [bot.rules || '', peerHint, cardHint].filter(Boolean).join('\n\n');
+    const cardHint = '如需用户点击卡片确认后再执行真正不可逆的关键任务，可在回复末尾另起一行输出 [[CONFIRM:标题|目标或链接|简短说明|确认后指令]]；如产出关键链接/PR/报告卡片，可输出 [[CARD:来源|标题|副标题|详情|https://链接]]；如需发送用户库里的书籍或卡片堆卡片，可输出 [[BOOK_CARD:书名关键词]] 或 [[STACK_CARD:卡片堆名称]]；如需在对话内推送今日新闻动态卡片，可输出 [[NEWS_PUSH]]。';
+    const taskHint = 'When the user asks you to conduct multi-source deep research or produce a verified cited report, you may emit [[RUN_TASK:<the task, in the user\'s language>]] on its own line so the app runs real web tools with independent citation verification.';
+    const identityHint = `You are ${bot.name || 'a Zbot assistant'}, running on the model ${botCfg.model}. Follow the user's rules below exactly; they define your role, tone and limits.`;
+    const selfDriveBlock = selfCtx ? buildSelfDrivePromptBlock(selfCtx.session) : '';
+    const combinedRules = [identityHint, selfAwareness, selfDriveBlock, bot.rules ? `[User rules]\n${bot.rules}` : '', peerHint, cardHint, taskHint].filter(Boolean).join('\n\n');
 
     let ans = '';
     let cloudSteps = [];
     let cloudSources = [];
+    let savedTrace = null;
     if (canUseCloudEngine) {
       const mergedPlugs = [...(extPlugs || []), ...listAllConnectedMcpPlugins()];
-      const connectedApps = listConnectedApps().map(c => ({ id: c.id, token: c.token, extra: c.extra || {} }));
+      const connectedPayload = connectedApps.map(c => ({ id: c.id, token: c.token, extra: c.extra || {} }));
       const skillBoost = buildEnabledSkillsPrompt();
       const fullRules = [combinedRules, skillBoost].filter(Boolean).join('\n\n');
-      const data = await streamCloudByokAgent({
+      const data = await streamCloudAgent({
         cloudApi: getCloudApi(),
-        cfg: getAiConfig(),
+        cfg: botCfg,
         messages: textCtxMsgs,
         rules: fullRules,
         memory: memoryCtx || '',
         extPlugins: mergedPlugs,
-        connectors: connectedApps,
+        connectors: connectedPayload,
         maxSteps: 4,
         onStatus: txt => {
-          if (!liveDraft.content) { liveDraft.statusText = txt; paintLiveDraft(); }
+          if (!liveDraft.content) updateLiveStatusInPlace(txt);
         },
         onStepStart: ev => {
+          liveDraft.avatarPhase = 'executing';
+          setChatAvatarState(bot.id, 'executing');
           liveDraft.liveSteps.push({ tool: ev.tool, label: ev.label || formatToolStepLabel(ev.tool, ev.arg), done: false });
           paintLiveDraft();
         },
@@ -5832,6 +7553,7 @@ async function chatWithActiveBot(text, attachments = []) {
           paintLiveDraft();
         },
         onDelta: (_chunk, acc) => {
+          if (!spokeOnce) { spokeOnce = true; liveDraft.avatarPhase = 'speaking'; setChatAvatarState(bot.id, 'speaking'); }
           liveDraft.content = acc;
           paintLiveDraft();
         }
@@ -5839,34 +7561,103 @@ async function chatWithActiveBot(text, attachments = []) {
       if (data?.reply) {
         cloudSteps = Array.isArray(data.steps) ? data.steps : [];
         cloudSources = Array.isArray(data.sources) ? data.sources : [];
-        if (cloudSteps.length) {
-          const trace = cloudSteps.map((st, i) => `${i + 1}. [${st.tool}] ${st.arg}\n${st.preview}`).join('\n\n');
-          ans = `<think>已通过原生工具引擎执行 ${cloudSteps.length} 次真实工具：\n${trace}</think>\n${data.reply}`;
-        } else {
-          ans = data.reply;
-        }
+        ans = data.reply;
       }
     }
-    if (!ans) {
+    if (!ans && !canUseCloudEngine && !atts.length && isDirectPhoneUseGoal(q)) {
+      const puRes = await executePhoneUseGoal(q, { bot, botCfg, liveDraft, paintLiveDraft, installedApps, signal: activeSignal });
+      ans = puRes?.summary || (puRes?.ok ? '已完成手机操作。' : '手机操作已暂停。');
+      if (liveDraft.liveSteps.length || liveDraft.tracePlan.length) {
+        savedTrace = {
+          steps: liveDraft.liveSteps.map(s => ({ tool: s.tool || 'phone_use', label: s.label, ok: s.ok !== false, ms: s.ms || 0 })),
+          plan: liveDraft.tracePlan,
+          thought: liveDraft.traceThought,
+          elapsedMs: Date.now() - startedAt
+        };
+      }
+    } else if (!ans) {
+      const rootGoal = selfCtx?.session?.rootGoal || q;
+      const agentTools = buildAgentToolsForBot({
+        bot,
+        botCfg,
+        liveDraft,
+        paintLiveDraft,
+        installedApps,
+        onScheduleSelfMessage: chk => { pendingSelfCheck = chk; },
+        rootGoal,
+        signal: activeSignal
+      });
+      const toolsPrompt = buildToolsInstruction(agentTools);
       const skillBlocks = [
         buildEnabledSkillsPrompt(),
+        toolsPrompt,
         ...extPlugs.filter(p => p.protocol === 'skill_md' && p.instructions).map(p => `[已挂载 Skill「${p.name}」]\n${p.instructions.slice(0, 1800)}`)
       ].filter(Boolean).join('\n\n');
       const memBlock = memoryCtx ? `[用户长期知识库与记忆（请自然结合但无需逐条复述）]\n${memoryCtx}` : '';
       const sysContent = [combinedRules, memBlock, skillBlocks].filter(Boolean).join('\n\n');
-      ans = await streamDirectByokChat({
-        cfg: getAiConfig(),
-        messages: [{ role: 'system', content: sysContent }, ...visionCtxMsgs],
+
+      const turnOut = await runAutonomousTurn({
+        cfg: botCfg,
+        systemPrompt: sysContent,
+        historyMessages: visionCtxMsgs,
+        tools: agentTools,
+        maxSteps: 10,
+        stripMarkup: stripLeakedBotMarkup,
+        signal: activeSignal,
+        onStatus: st => {
+          updateLiveStatusInPlace(st);
+        },
+        onPlan: plan => {
+          liveDraft.tracePlan = plan;
+          liveDraft.avatarPhase = 'executing';
+          setChatAvatarState(bot.id, 'executing');
+          paintLiveDraft();
+        },
+        onThought: (_chunk, acc) => {
+          liveDraft.traceThought = String(acc || '').slice(-1200);
+          paintLiveDraft();
+        },
+        onStepStart: st => {
+          liveDraft.avatarPhase = 'executing';
+          setChatAvatarState(bot.id, 'executing');
+          haptic('tick');
+          liveDraft.content = '';
+          liveDraft.liveSteps.push({ ...st });
+          paintLiveDraft();
+        },
+        onStepDone: st => {
+          const hit = [...liveDraft.liveSteps].reverse().find(x => x.id === st.id || (x.tool === st.tool && !x.done));
+          if (hit) Object.assign(hit, st);
+          else liveDraft.liveSteps.push({ ...st });
+          paintLiveDraft();
+        },
         onDelta: (_chunk, acc) => {
+          if (!spokeOnce) { spokeOnce = true; liveDraft.avatarPhase = 'speaking'; setChatAvatarState(bot.id, 'speaking'); }
           liveDraft.content = acc;
           paintLiveDraft();
         }
       });
+      ans = turnOut.reply;
+      if (turnOut.steps.length || turnOut.plan.length || liveDraft.traceThought) {
+        savedTrace = {
+          steps: turnOut.steps.map(s => ({ tool: s.tool, label: s.label, ok: s.ok, ms: s.ms })),
+          plan: turnOut.plan,
+          thought: liveDraft.traceThought,
+          elapsedMs: Date.now() - startedAt
+        };
+      }
+    } else if (liveDraft.liveSteps.length || liveDraft.traceThought) {
+      savedTrace = {
+        steps: liveDraft.liveSteps.map(s => ({ tool: s.tool, label: s.label, ok: s.ok !== false, ms: s.ms || 0 })),
+        plan: liveDraft.tracePlan,
+        thought: liveDraft.traceThought,
+        elapsedMs: Date.now() - startedAt
+      };
     }
-    // 移除临时流式占位，落盘正式消息与卡片
+
+    compactThreadMessages(thread, 24);
     const draftIdx = thread.messages.indexOf(liveDraft);
     if (draftIdx >= 0) thread.messages.splice(draftIdx, 1);
-    // 处理 Bot 间静默后台通讯（最多 2 次接力，绝不刷屏、绝不死循环）
     const relayParsed = parseBotRelayDirectives(String(ans || ''));
     if (relayParsed.relays.length && otherBots.length) {
       const relayNotes = [];
@@ -5884,7 +7675,7 @@ async function chatWithActiveBot(text, attachments = []) {
           ...(bot.rules ? [{ role: 'system', content: bot.rules }] : []),
           ...textCtxMsgs,
           { role: 'user', content: `以下为其他 Bot 在后台静默协作返回的结果（不要输出 MSG_BOT 标签），请直接整理成清晰结果回复用户：\n${relayNotes.join('\n')}` }
-        ]);
+        ], botCfg);
         ans = String(synth || relayParsed.text || relayNotes.join('\n'));
       } else {
         ans = relayParsed.text || ans;
@@ -5892,15 +7683,31 @@ async function chatWithActiveBot(text, attachments = []) {
     }
     const parsed = parseBotCardDirectives(String(ans || '未收到回复'));
     if (parsed.text) {
-      thread.messages.push({ role: 'assistant', content: parsed.text, at: Date.now() });
+      thread.messages.push({ role: 'assistant', content: parsed.text, ...(savedTrace ? { trace: savedTrace } : {}), at: Date.now() });
     }
     const wantNewsPush = parsed.cards.some(c => c.kind === 'news_ref');
-    const resolvedCards = await resolveBotCardRefs(parsed.cards.filter(c => c.kind !== 'news_ref'));
+    const phoneUseRefs = parsed.cards.filter(c => c.kind === 'phone_use_ref' && c.goal);
+    const computerUseRefs = parsed.cards.filter(c => c.kind === 'computer_use_ref' && c.goal);
+    const taskRefs = parsed.cards.filter(c => c.kind === 'task_ref' && c.goal);
+    const resolvedCards = await resolveBotCardRefs(parsed.cards.filter(c => !['news_ref', 'phone_use_ref', 'computer_use_ref', 'task_ref'].includes(c.kind)));
+    if (!resolvedCards.length && !atts.length && isBotReadingRequest(q)) {
+      const { cards } = await findMatchingReadingCards(q);
+      resolvedCards.push(...cards);
+    }
     for (const c of resolvedCards) {
       thread.messages.push({ role: 'card', card: c, at: Date.now() });
     }
     if (wantNewsPush) {
       await deliverNewsPushInChat(bot.id, { openChat: false });
+    }
+    for (const pu of phoneUseRefs) {
+      await executePhoneUseGoal(pu.goal, { bot, botCfg, signal: activeSignal });
+    }
+    for (const cu of computerUseRefs) {
+      await command.run(`Computer Use ${cu.goal}`);
+    }
+    for (const tr of taskRefs.slice(0, 1)) {
+      startDeviceTaskForBot(bot, tr.goal);
     }
     if (cloudSteps.length && !parsed.cards.length) {
       const topSrc = cloudSources[0] || null;
@@ -5930,18 +7737,60 @@ async function chatWithActiveBot(text, attachments = []) {
         at: Date.now()
       });
     }
+    if (selfCtx) {
+      selfDrive.recordRoundResult(bot.id, parsed.text || ans);
+    }
+    const nextSelfDispatch = pendingSelfCheck && !pendingSelfCheck.session.aborted ? pendingSelfCheck : null;
+    if (!nextSelfDispatch && selfCtx && !selfCtx.session.aborted) {
+      selfDrive.finish('done');
+      haptic('success');
+      thread.messages.push({
+        role: 'self_status',
+        content: `已完成并自动停止（共执行 ${selfCtx.round} 轮自主指令）`,
+        at: Date.now()
+      });
+    }
     thread.updatedAt = Date.now();
     saveTaskThreads();
     renderChatBox(thread);
-    const headSvg = $('#chat-head-av .bot-glyph');
-    if (headSvg) triggerBotMood(headSvg, 'laugh');
+    setChatAvatarState(bot.id, 'brief_success', 1500);
+    if (nextSelfDispatch) {
+      setTimeout(() => {
+        animateAndDispatchSelfMessage({
+          bot,
+          dispatch: nextSelfDispatch.dispatch,
+          session: nextSelfDispatch.session
+        });
+      }, 60);
+    }
   } catch (err) {
     const draftIdx = thread.messages.indexOf(liveDraft);
     if (draftIdx >= 0) thread.messages.splice(draftIdx, 1);
-    thread.messages.push({ role: 'assistant', content: `连接模型失败：${err?.message || '请检查 API 地址、模型名或密钥'}`, needKey: true, at: Date.now() });
+    if (err?.name === 'AbortError' || selfCtx?.session?.aborted) {
+      setChatAvatarState(bot.id, 'idle');
+      saveTaskThreads();
+      renderChatBox(thread);
+      return;
+    }
+    if (selfCtx && !selfCtx.session.aborted) {
+      selfDrive.finish('error');
+    }
+    setChatAvatarState(bot.id, 'subtle_concern', 2600);
+    const errMsg = String(err?.message || '');
+    const isAuthIssue = !!err?.isAuthError || /NO_KEY|AUTH_EXPIRED|ACCOUNT_REMOVED|401|403|未连接|已过期|授权失败/i.test(errMsg);
+    thread.messages.push({
+      role: 'assistant',
+      content: isAuthIssue
+        ? t('bot.ai.callFailed', { model: botCfg?.model || '', err: errMsg })
+        : `当前网络波动，暂时未能连上 ${botCfg?.model || '模型服务'}（已自动重试）。点下方即可立即重发。`,
+      ...(isAuthIssue ? { needKey: true } : { retryText: q }),
+      at: Date.now()
+    });
     saveTaskThreads();
     renderChatBox(thread);
   } finally {
+    clearInterval(elapsedTimer);
+    liveDraft.streaming = false;
     $('#zone-chat-modal')?.classList.remove('thinking');
     renderBotRoster();
   }
@@ -5957,7 +7806,7 @@ function showAgentLiveCard({ title, body, onOpen = null, pinSpec = null, threadI
   head.className = 'agent-live-head';
   const t = document.createElement('span');
   t.className = 'agent-live-title';
-  t.textContent = title || getActiveBot().name;
+  t.textContent = title || getActiveBot()?.name || 'Zbot';
   head.appendChild(t);
   card.appendChild(head);
 
@@ -6023,9 +7872,10 @@ function syncPluginStates() {
       const grp = listGroups().find(g => g.id === activeGroupId);
       if (grp) renderGroupMentionBar(grp);
     } else {
-      const th = taskThreads.find(t => t.id === activeThreadId) || taskThreads.find(t => t.botId === getActiveBot().id && !t.groupId);
+      const activeBot = getActiveBot();
+      const th = taskThreads.find(t => t.id === activeThreadId) || (activeBot ? taskThreads.find(t => t.botId === activeBot.id && !t.groupId) : null);
       if (th) renderChatBox(th);
-      else renderBotMountedBar(getActiveBot());
+      else if (activeBot) renderBotMountedBar(activeBot);
     }
   }
   if (!readerOn) {
@@ -6112,7 +7962,7 @@ function renderBotRoster() {
       entries.push({ kind: 'group', group: g, th, updatedAt: th?.updatedAt || g.createdAt || 0 });
     }
   }
-  const botCandidates = q ? bots : bots.filter(b => b.id !== primary.id);
+  const botCandidates = (q || isDesktopAppMode()) ? bots : bots.filter(b => b.id !== primary?.id);
   for (const b of botCandidates) {
     const th = taskThreads.find(t => t.botId === b.id && !t.groupId);
     const msgsText = (th?.messages || []).filter(m => !m.internal).map(m => m.content || '').join(' ').toLowerCase();
@@ -6148,6 +7998,7 @@ function renderBotRoster() {
 
     if (entry.kind === 'group') {
       const g = entry.group;
+      if (activeGroupId === g.id && !$('#zone-chat-modal')?.classList.contains('hidden')) item.classList.add('is-selected');
       av.innerHTML = renderGroupAvatarHtml(g.memberIds);
       nameEl.textContent = g.name;
       const lastTxt = lastEntry?.role === 'card'
@@ -6159,6 +8010,7 @@ function renderBotRoster() {
       item.onclick = () => openGroupConversation(g);
     } else {
       const b = entry.bot;
+      if (!activeGroupId && getActiveBot()?.id === b.id && !$('#zone-chat-modal')?.classList.contains('hidden')) item.classList.add('is-selected');
       av.innerHTML = renderBotSvg(b.shape, b.accent, b.id);
       if (newlyBornBotId && newlyBornBotId === b.id) item.classList.add('bot-born');
       nameEl.textContent = b.name;
@@ -6181,10 +8033,21 @@ function renderBotRoster() {
   }
 }
 
-function closeProfileSheet() {
+let _profileCloseTimer = null;
+function closeProfileSheet(immediate = false) {
   const mask = document.getElementById('zone-profile-mask');
   if (!mask || mask.classList.contains('hidden')) return false;
-  mask.classList.add('hidden');
+  clearTimeout(_profileCloseTimer);
+  if (immediate) {
+    mask.classList.remove('closing');
+    mask.classList.add('hidden');
+    return true;
+  }
+  mask.classList.add('closing');
+  _profileCloseTimer = setTimeout(() => {
+    mask.classList.remove('closing');
+    mask.classList.add('hidden');
+  }, 190);
   return true;
 }
 
@@ -6200,307 +8063,271 @@ function openProfileSheet() {
   if (!mask) {
     mask = document.createElement('div');
     mask.id = 'zone-profile-mask';
-    mask.className = 'bots-mask hidden';
+    mask.className = 'profile-drawer-mask hidden';
     document.body.appendChild(mask);
+  } else {
+    mask.className = 'profile-drawer-mask hidden';
   }
-  let editingRecharge = false;
-  let checkingLive = false;
-  let showAuthForm = false;
-  let authMode = 'login';
-  let authBusy = false;
-  let authErr = '';
-  let syncingNow = false;
+  clearTimeout(_profileCloseTimer);
+  let subView = 'main';
+  let phoneUseSt = null;
   const escHtml = s => String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const webPortalUrl = () => {
-    const api = String(getCloudApi() || 'https://sichao-v2-server.onrender.com').replace(/\/+$/, '');
-    return `${api}/web/`;
-  };
-  const draw = () => {
-    const u = getAiUsage();
-    const cfg = getAiConfig();
-    const sess = getCloudSession();
-    const sym = u.currency === 'USD' ? '$' : '¥';
-    const liveSym = u.liveCurrency === 'USD' ? '$' : '¥';
-    const spent = Number(u.spentEstimated || 0);
-    const recharge = Number(u.rechargeAmount || 0);
-    const estRemain = recharge > 0 ? Math.max(0, recharge - spent) : null;
-    const pct = recharge > 0
-      ? Math.min(100, Math.round((spent / recharge) * 100))
-      : Math.min(100, Math.round((u.monthTokens / Math.max(1, u.budget)) * 100));
-    const appMap = { system: '跟随系统', light: '浅色', dark: '深色' };
-    const memCount = listMemories().length;
-    const balLine = u.liveBalance != null
-      ? `${u.liveProvider || '官方'}余额 ${liveSym}${Number(u.liveBalance).toFixed(2)} · 本月 ${formatTokens(u.monthTokens)}`
-      : estRemain != null
-        ? `剩余 ${sym}${estRemain.toFixed(2)} · 本月 ${formatTokens(u.monthTokens)} tokens`
-        : `今日 ${formatTokens(u.todayTokens)} · 本月 ${formatTokens(u.monthTokens)} tokens`;
-    const syncTimeText = sess?.lastSyncAt ? formatShortTime(sess.lastSyncAt) : '尚未同步';
-    const monogram = sess?.user?.display_name ? Array.from(sess.user.display_name)[0].toUpperCase() : 'Z';
 
-    mask.innerHTML = `
-      <div class="bots-sheet" role="dialog" aria-label="我的 Zbot">
-        <div class="bots-head">
-          <div>
-            <h3>我的 Zbot</h3>
-            <p>Zbot 5.2 · 跨端云同步 · 自有密钥</p>
-          </div>
-          <button type="button" class="bots-close" data-p-act="close">完成</button>
-        </div>
-        <div class="prof-group" id="prof-account-card">
-          ${sess ? `
-            <div class="prof-acct-row">
-              <div class="prof-acct-av signed">${escHtml(monogram)}</div>
-              <div class="prof-row-main">
-                <strong>${escHtml(sess.user.display_name || sess.user.account)}</strong>
-                <span>${escHtml(sess.user.account)} · ${sess.devicesCount || 1} 台设备已连</span>
-              </div>
-              <span class="prof-acct-badge">云同步中</span>
-            </div>
-            <button type="button" class="prof-row" data-p-act="sync-now">
-              <div class="prof-row-main">
-                <strong>${syncingNow ? '正在双向同步…' : '立即双向同步'}</strong>
-                <span>最近同步 ${escHtml(syncTimeText)} · Bot、消息、知识库与卡片堆</span>
-              </div>
-              <span class="prof-row-val">${syncingNow ? '…' : '同步 ›'}</span>
-            </button>
-            <button type="button" class="prof-row" data-p-act="copy-web">
-              <div class="prof-row-main">
-                <strong>电脑端入口</strong>
-                <span>浏览器打开登录同账号，手机端自动出现</span>
-              </div>
-              <span class="prof-row-val">复制链接 ›</span>
-            </button>
-            <button type="button" class="prof-row" data-p-act="auth-logout">
-              <div class="prof-row-main">
-                <strong>退出账号</strong>
-                <span>仅断开云端同步，本机数据完整保留</span>
-              </div>
-              <span class="prof-row-val" style="color:#FF3B30">退出</span>
-            </button>
-          ` : `
-            <button type="button" class="prof-acct-row" data-p-act="toggle-auth">
-              <div class="prof-acct-av">Z</div>
-              <div class="prof-row-main">
-                <strong>登录 Zbot 账号</strong>
-                <span>手机与电脑端实时同步 Bot、对话消息与知识库</span>
-              </div>
-              <span class="prof-row-val">${showAuthForm ? '收起' : '登录 ›'}</span>
-            </button>
-            ${showAuthForm ? `
-              <form class="prof-acct-form" id="prof-auth-form">
-                <div class="prof-acct-tabs">
-                  <button type="button" class="${authMode === 'login' ? 'on' : ''}" data-auth-tab="login">登录</button>
-                  <button type="button" class="${authMode === 'register' ? 'on' : ''}" data-auth-tab="register">注册账号</button>
-                </div>
-                <input id="prof-auth-account" type="text" placeholder="账号（邮箱或用户名，至少 3 位）" autocomplete="username" autocapitalize="off" required>
-                <input id="prof-auth-pass" type="password" placeholder="密码（至少 6 位）" autocomplete="${authMode === 'register' ? 'new-password' : 'current-password'}" required>
-                ${authMode === 'register' ? `<input id="prof-auth-name" type="text" placeholder="昵称（选填）" maxlength="32">` : ''}
-                ${authErr ? `<p class="prof-acct-err">${escHtml(authErr)}</p>` : ''}
-                <button type="submit" class="bots-primary" style="height:42px;font-size:14.5px" ${authBusy ? 'disabled' : ''}>
-                  ${authBusy ? '连接云端中…' : (authMode === 'register' ? '创建账号并开启多端同步' : '登录并立即同步')}
-                </button>
-                <p class="prof-acct-hint">电脑端无需安装，浏览器打开即可登录同步：<br>${escHtml(webPortalUrl())}</p>
-              </form>
-            ` : `
-              <button type="button" class="prof-row" data-p-act="copy-web">
-                <div class="prof-row-main">
-                  <strong>电脑端网页入口</strong>
-                  <span>在电脑浏览器打开登录，手机与电脑实时互通</span>
-                </div>
-                <span class="prof-row-val">复制链接 ›</span>
-              </button>
-            `}
-          `}
-        </div>
-        <div class="prof-group">
-          <button type="button" class="prof-row" data-p-act="ai-cfg">
-            <div class="prof-row-main">
-              <strong>模型与密钥</strong>
-              <span>${aiConfigured() ? cfg.model : '未配置'}</span>
-            </div>
-            <span class="prof-row-val">配置 ›</span>
-          </button>
-          <button type="button" class="prof-row" data-p-act="edit-recharge">
-            <div class="prof-row-main">
-              <strong>用量</strong>
-              <span>${balLine}</span>
-            </div>
-            <span class="prof-row-val">${estRemain != null ? `${sym}${estRemain.toFixed(2)}` : `${pct}%`} ›</span>
-          </button>
-          <div class="prof-usage-bar"><div class="prof-usage-fill" style="width:${pct}%"></div></div>
-          ${editingRecharge ? `
-            <div class="prof-recharge-box">
-              <div class="prof-recharge-row">
-                <button type="button" class="bot-edit" data-p-cur="CNY" style="${u.currency === 'CNY' ? 'background:var(--app-fg);color:var(--app-bg)' : ''}">¥</button>
-                <button type="button" class="bot-edit" data-p-cur="USD" style="${u.currency === 'USD' ? 'background:var(--app-fg);color:var(--app-bg)' : ''}">$</button>
-                <input id="prof-recharge-inp" type="number" step="0.01" min="0" placeholder="输入充值金额，如 50" value="${recharge || ''}">
-              </div>
-              <button type="button" class="bots-primary" style="height:38px;font-size:14px" data-p-act="save-recharge">保存余额基数</button>
-            </div>
-          ` : ''}
-          <button type="button" class="prof-row" data-p-act="refresh-bal">
-            <div class="prof-row-main">
-              <strong>${checkingLive ? '查询中…' : '刷新余额'}</strong>
-              <span>OpenRouter · 官方余额</span>
-            </div>
-            <span class="prof-row-val">${checkingLive ? '…' : '刷新 ›'}</span>
-          </button>
-          <button type="button" class="prof-row" data-p-act="usage-reset">
-            <div class="prof-row-main">
-              <strong>重置用量</strong>
-              <span>清零本机计数</span>
-            </div>
-            <span class="prof-row-val">清零</span>
-          </button>
-        </div>
-        <div class="prof-group">
-          <button type="button" class="prof-row" data-p-act="import-mem">
-            <div class="prof-row-main">
-              <strong>知识库</strong>
-              <span>长久记忆与文档 · 支持云端同步</span>
-            </div>
-            <span class="prof-row-val">${memCount ? `${memCount} 条 ›` : '进入 ›'}</span>
-          </button>
-          <button type="button" class="prof-row" data-p-act="plugins">
-            <div class="prof-row-main">
-              <strong>连接应用</strong>
-              <span>Notion · Obsidian · Google · GitHub · MCP</span>
-            </div>
-            <span class="prof-row-val">›</span>
-          </button>
-          <button type="button" class="prof-row" data-p-act="automations">
-            <div class="prof-row-main">
-              <strong>定时任务</strong>
-              <span>周期运行与推送</span>
-            </div>
-            <span class="prof-row-val">›</span>
-          </button>
-        </div>
-        <div class="prof-group">
-          <button type="button" class="prof-row" data-p-act="appearance">
-            <div class="prof-row-main">
-              <strong>外观</strong>
-              <span>浅色 · 深色 · 跟随系统</span>
-            </div>
-            <span class="prof-row-val">${appMap[appearancePref()] || '跟随系统'} ›</span>
-          </button>
-          <div class="prof-row">
-            <div class="prof-row-main">
-              <strong>权限</strong>
-              <span>敏感操作卡片确认</span>
-            </div>
-            <span class="prof-row-val">已开启</span>
-          </div>
-        </div>
-      </div>`;
-    mask.onclick = e => { if (e.target === mask) closeProfileSheet(); };
-    mask.querySelector('[data-p-act="close"]').onclick = () => closeProfileSheet();
-    const toggleAuthBtn = mask.querySelector('[data-p-act="toggle-auth"]');
-    if (toggleAuthBtn) {
-      toggleAuthBtn.onclick = () => { showAuthForm = !showAuthForm; authErr = ''; draw(); };
-    }
-    mask.querySelectorAll('[data-auth-tab]').forEach(btn => {
-      btn.onclick = () => { authMode = btn.dataset.authTab; authErr = ''; draw(); };
-    });
-    const authForm = mask.querySelector('#prof-auth-form');
-    if (authForm) {
-      authForm.onsubmit = async ev => {
-        ev.preventDefault();
-        if (authBusy) return;
-        const account = (mask.querySelector('#prof-auth-account')?.value || '').trim();
-        const password = mask.querySelector('#prof-auth-pass')?.value || '';
-        const displayName = (mask.querySelector('#prof-auth-name')?.value || '').trim();
-        authBusy = true; authErr = ''; draw();
-        const fn = authMode === 'register' ? cloudAuthRegister : cloudAuthLogin;
-        const res = await fn({ apiBase: getCloudApi(), account, password, displayName });
-        if (!res.ok) {
-          authBusy = false; authErr = res.error || '登录失败'; draw();
-          return;
-        }
-        const sres = await syncNow({ apiBase: getCloudApi(), onApplied: reloadFromCloudSync });
-        authBusy = false; showAuthForm = false; authErr = '';
-        haptic('success');
-        toast(sres.ok ? '登录成功，已完成手机与电脑端云同步' : '已登录 Zbot 账号', 3200);
-        draw();
-      };
-    }
-    const syncBtn = mask.querySelector('[data-p-act="sync-now"]');
-    if (syncBtn) {
-      syncBtn.onclick = async () => {
-        if (syncingNow) return;
-        syncingNow = true; draw();
-        const res = await syncNow({ apiBase: getCloudApi(), onApplied: reloadFromCloudSync });
-        syncingNow = false;
-        haptic(res.ok ? 'success' : 'light');
-        toast(res.ok ? `双向同步完成（版本 #${res.revision}）` : (res.error || '同步失败，请稍后重试'), 2800);
-        draw();
-      };
-    }
-    const copyWebBtn = mask.querySelector('[data-p-act="copy-web"]');
-    if (copyWebBtn) {
-      copyWebBtn.onclick = async () => {
-        await copyText(webPortalUrl());
-        haptic('light');
-        toast('已复制电脑端网页链接，打开登录同账号即可实时同步', 3200);
-      };
-    }
-    const logoutBtn = mask.querySelector('[data-p-act="auth-logout"]');
-    if (logoutBtn) {
-      logoutBtn.onclick = async () => {
-        await cloudAuthLogout({ apiBase: getCloudApi() });
-        toast('已退出 Zbot 账号（本机数据完整保留）', 2400);
-        draw();
-      };
-    }
-    mask.querySelector('[data-p-act="ai-cfg"]').onclick = () => { closeProfileSheet(); openAiSettingsDialog(); };
-    mask.querySelector('[data-p-act="edit-recharge"]').onclick = () => { editingRecharge = !editingRecharge; draw(); };
-    mask.querySelectorAll('[data-p-cur]').forEach(btn => {
-      btn.onclick = () => { setRechargeBalance(u.rechargeAmount, btn.dataset.pCur); draw(); };
-    });
-    const saveRec = mask.querySelector('[data-p-act="save-recharge"]');
-    if (saveRec) {
-      saveRec.onclick = () => {
-        const val = Number(mask.querySelector('#prof-recharge-inp')?.value || 0);
-        setRechargeBalance(val, u.currency);
-        editingRecharge = false;
-        toast(val > 0 ? `已设定充值基数 ${sym}${val.toFixed(2)}，后续对话自动实时扣减估算` : '已清除充值基数', 2600);
-        draw();
-      };
-    }
-    mask.querySelector('[data-p-act="refresh-bal"]').onclick = async () => {
-      if (checkingLive) return;
-      if (!aiConfigured()) { toast('请先配置你的 API Key'); return; }
-      checkingLive = true; draw();
-      const res = await fetchLiveBalance(getCloudApi());
-      checkingLive = false;
-      if (res?.ok) {
-        toast(`${res.provider || '官方'}实时余额：${res.currency === 'USD' ? '$' : '¥'}${Number(res.balance).toFixed(2)}`, 3000);
-      } else {
-        toast(res?.reason || '该服务商未开放直接查余额，可点上方填入充值金额估算', 3400);
+  mask.innerHTML = `<div class="profile-drawer" role="dialog" aria-label="我的 Zbot"></div>`;
+  const drawer = mask.querySelector('.profile-drawer');
+  mask.onclick = e => { if (e.target === mask) closeProfileSheet(); };
+
+  {
+    let sx = 0, sy = 0, tracking = false;
+    drawer.addEventListener('touchstart', e => {
+      if (e.touches.length !== 1) return;
+      sx = e.touches[0].clientX;
+      sy = e.touches[0].clientY;
+      tracking = true;
+    }, { passive: true });
+    drawer.addEventListener('touchmove', e => {
+      if (!tracking || e.touches.length !== 1) return;
+      const dx = e.touches[0].clientX - sx;
+      const dy = Math.abs(e.touches[0].clientY - sy);
+      if (dy > 36 && Math.abs(dx) < dy) { tracking = false; return; }
+      if (dx < -10) {
+        drawer.style.transition = 'none';
+        drawer.style.transform = `translate3d(${dx}px,0,0)`;
       }
-      draw();
+    }, { passive: true });
+    drawer.addEventListener('touchend', e => {
+      if (!tracking) return;
+      tracking = false;
+      const dx = (e.changedTouches[0]?.clientX || sx) - sx;
+      drawer.style.transition = '';
+      drawer.style.transform = '';
+      if (dx < -72) closeProfileSheet();
+    }, { passive: true });
+  }
+
+  const draw = (animateSub = false) => {
+    const subCls = animateSub ? 'profile-drawer-sub' : '';
+    if (subView === 'appearance') {
+      const curApp = appearancePref();
+      const curAcc = accentPref();
+      drawer.setAttribute('aria-label', '外观');
+      drawer.innerHTML = `
+        <div class="${subCls}">
+          <div class="bots-head">
+            <div style="display:flex;align-items:center;gap:8px">
+              <button type="button" class="cb-close-btn" data-p-act="back-main" aria-label="返回">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+              </button>
+              <h3>外观</h3>
+            </div>
+          </div>
+          <div class="app-grid-cards-3" role="radiogroup" aria-label="深浅模式">
+            <button type="button" class="app-theme-tile ${curApp === 'system' ? 'on' : ''}" data-set-app="system" role="radio" aria-checked="${curApp === 'system'}">
+              <div class="app-theme-box"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/></svg></div>
+              <span class="app-theme-lbl">跟随系统</span>
+            </button>
+            <button type="button" class="app-theme-tile ${curApp === 'light' ? 'on' : ''}" data-set-app="light" role="radio" aria-checked="${curApp === 'light'}">
+              <div class="app-theme-box"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 2.8v2.2M12 19v2.2M4.8 4.8l1.6 1.6M17.6 17.6l1.6 1.6M2.8 12H5M19 12h2.2M4.8 19.2l1.6-1.6M17.6 6.4l1.6-1.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></div>
+              <span class="app-theme-lbl">浅色</span>
+            </button>
+            <button type="button" class="app-theme-tile ${curApp === 'dark' ? 'on' : ''}" data-set-app="dark" role="radio" aria-checked="${curApp === 'dark'}">
+              <div class="app-theme-box"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.4 6.4 0 0 0 10.5 10.5z" fill="currentColor"/></svg></div>
+              <span class="app-theme-lbl">深色</span>
+            </button>
+          </div>
+          <div class="app-grid-cards-2" role="radiogroup" aria-label="界面强调色">
+            <button type="button" class="app-theme-tile ${curAcc === 'black' ? 'on' : ''}" data-set-acc="black" role="radio" aria-checked="${curAcc === 'black'}">
+              <div class="app-theme-box"><i class="app-swatch-black"></i></div>
+              <span class="app-theme-lbl">黑色</span>
+            </button>
+            <button type="button" class="app-theme-tile ${curAcc === 'bot' ? 'on' : ''}" data-set-acc="bot" role="radio" aria-checked="${curAcc === 'bot'}">
+              <div class="app-theme-box"><i class="app-swatch-wheel"></i></div>
+              <span class="app-theme-lbl">Bot颜色</span>
+            </button>
+          </div>
+        </div>`;
+      drawer.querySelector('[data-p-act="back-main"]').onclick = () => { subView = 'main'; draw(false); };
+      drawer.querySelectorAll('[data-set-app]').forEach(b => {
+        b.onclick = () => { setAppearancePref(b.dataset.setApp); draw(false); };
+      });
+      drawer.querySelectorAll('[data-set-acc]').forEach(b => {
+        b.onclick = () => { setAccentPref(b.dataset.setAcc, getActiveBot()?.accent || ''); draw(false); };
+      });
+      return;
+    }
+    if (subView === 'language') {
+      const curLang = getLang();
+      drawer.setAttribute('aria-label', t('profile.language'));
+      drawer.innerHTML = `
+        <div class="${subCls}">
+          <div class="bots-head">
+            <div style="display:flex;align-items:center;gap:8px">
+              <button type="button" class="cb-close-btn" data-p-act="back-main" aria-label="返回">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+              </button>
+              <h3>${escHtml(t('profile.language'))}</h3>
+            </div>
+          </div>
+          <div class="prof-group">
+            ${SUPPORTED_LANGS.map(l => `
+              <button type="button" class="prof-row" data-set-lang="${l.id}">
+                <div class="prof-row-main">
+                  <strong>${escHtml(l.label)}</strong>
+                  <span>${escHtml(l.nativeSub)}</span>
+                </div>
+                <span class="prof-row-val">${curLang === l.id ? '✓' : ''}</span>
+              </button>
+            `).join('')}
+          </div>
+        </div>`;
+      drawer.querySelector('[data-p-act="back-main"]').onclick = () => { subView = 'main'; draw(false); };
+      drawer.querySelectorAll('[data-set-lang]').forEach(b => {
+        b.onclick = () => {
+          setLang(b.dataset.setLang);
+          haptic('success');
+          renderAgentHub();
+          toast(t('profile.langSaved'), 2000);
+          draw(false);
+        };
+      });
+      return;
+    }
+
+    const readyAccts = listAccounts().filter(a => a.status === 'ready');
+    const defBind = getDefaultBinding();
+    const firstAcct = readyAccts[0] || null;
+    const acctName = firstAcct ? (firstAcct.email || firstAcct.label || 'AI 服务') : t('profile.ai');
+    const cleanDefModel = String(defBind?.model || '').replace(/^[a-z0-9_-]+:/i, '');
+    const acctSub = readyAccts.length
+      ? `${readyAccts.length} 个订阅 · ${cleanDefModel || '已就绪'}`
+      : t('profile.aiUnset');
+    const monogram = firstAcct ? Array.from(String(acctName))[0].toUpperCase() : 'Z';
+    const appMap = { system: t('profile.themeSystem'), light: t('profile.themeLight'), dark: t('profile.themeDark') };
+    const curLangLabel = SUPPORTED_LANGS.find(l => l.id === getLang())?.label || '简体中文';
+    const memCount = listMemories().length;
+
+    drawer.setAttribute('aria-label', '我的 Zbot');
+    drawer.innerHTML = `
+      <div class="bots-head">
+        <div>
+          <h3>我的 Zbot</h3>
+          <p class="prof-ver">Zbot 5.4.2</p>
+        </div>
+        <button type="button" class="bots-close" data-p-act="close">完成</button>
+      </div>
+      <div class="prof-group" id="prof-account-card">
+        <button type="button" class="prof-acct-row" data-p-act="ai-cfg">
+          <div class="prof-acct-av ${readyAccts.length ? 'signed' : ''}">${escHtml(monogram)}</div>
+          <div class="prof-row-main">
+            <strong>${escHtml(acctName)}</strong>
+            <span>${escHtml(acctSub)}</span>
+          </div>
+          <span class="prof-row-val">${escHtml(t('profile.aiSwitch'))}</span>
+        </button>
+      </div>
+      <div class="prof-group">
+        <button type="button" class="prof-row" data-p-act="import-mem">
+          <div class="prof-row-main">
+            <strong>${escHtml(t('profile.kb'))}</strong>
+            <span>${escHtml(t('profile.kbSub'))}</span>
+          </div>
+          <span class="prof-row-val">${memCount ? `${memCount} ›` : escHtml(t('profile.enter'))}</span>
+        </button>
+        <button type="button" class="prof-row" data-p-act="automations">
+          <div class="prof-row-main">
+            <strong>${escHtml(t('profile.auto'))}</strong>
+            <span>${escHtml(t('profile.autoSub'))}</span>
+          </div>
+          <span class="prof-row-val">›</span>
+        </button>
+      </div>
+      <div class="prof-group">
+        <button type="button" class="prof-row" data-p-act="appearance">
+          <div class="prof-row-main">
+            <strong>${escHtml(t('profile.appearance'))}</strong>
+            <span>${escHtml(t('profile.appearanceSub'))}</span>
+          </div>
+          <span class="prof-row-val">${escHtml(appMap[appearancePref()] || t('profile.themeSystem'))} ›</span>
+        </button>
+        <button type="button" class="prof-row" data-p-act="language">
+          <div class="prof-row-main">
+            <strong>${escHtml(t('profile.language'))}</strong>
+            <span>${escHtml(t('profile.languageSub'))}</span>
+          </div>
+          <span class="prof-row-val">${escHtml(curLangLabel)} ›</span>
+        </button>
+        ${phoneUseSt?.available ? `
+        <button type="button" class="prof-row" data-p-act="phone-use-perm">
+          <div class="prof-row-main">
+            <strong>手机跨应用无障碍</strong>
+            <span>${phoneUseSt.enabled ? '跨应用操控已开启' : (phoneUseSt.systemEnabled ? '服务休眠 · 点此唤醒' : '开启后可跨应用操控手机')}</span>
+          </div>
+          <span class="prof-row-val">${phoneUseSt.enabled ? '已就绪' : '去开启 ›'}</span>
+        </button>` : ''}
+      </div>`;
+    drawer.querySelector('[data-p-act="close"]').onclick = () => closeProfileSheet();
+    drawer.querySelector('[data-p-act="ai-cfg"]').onclick = () => {
+      closeProfileSheet(true);
+      openAccountsSheet({
+        onClose: () => renderAgentHub(),
+        onCreateWithModel: ai => openBotsFromHub({ startNew: true, initialAi: ai })
+      });
     };
-    mask.querySelector('[data-p-act="usage-reset"]').onclick = () => {
-      resetAiUsage();
-      toast('已清零本地 API 用量与花费统计', 2000);
-      draw();
-    };
-    mask.querySelector('[data-p-act="plugins"]').onclick = () => { closeProfileSheet(); openConnectAppsFromHub(); };
-    mask.querySelector('[data-p-act="automations"]').onclick = () => { closeProfileSheet(); openBotsFromHub({ initialTab: 'automations' }); };
-    mask.querySelector('[data-p-act="import-mem"]').onclick = () => { closeProfileSheet(); openZoneMemorySheet('global'); };
-    mask.querySelector('[data-p-act="appearance"]').onclick = () => { cycleAppearance(); draw(); };
+    drawer.querySelector('[data-p-act="automations"]').onclick = () => { closeProfileSheet(true); openBotsFromHub({ initialTab: 'automations' }); };
+    drawer.querySelector('[data-p-act="import-mem"]').onclick = () => { closeProfileSheet(true); openZoneMemorySheet('global'); };
+    drawer.querySelector('[data-p-act="appearance"]').onclick = () => { subView = 'appearance'; draw(true); };
+    drawer.querySelector('[data-p-act="language"]').onclick = () => { subView = 'language'; draw(true); };
+    const puPermBtn = drawer.querySelector('[data-p-act="phone-use-perm"]');
+    if (puPermBtn) {
+      puPermBtn.onclick = () => { openPhoneUseSettings(); };
+    }
   };
-  draw();
-  mask.classList.remove('hidden');
+  draw(false);
+  mask.classList.remove('closing', 'hidden');
+  getPhoneUseStatus().then(st => {
+    if (st?.available && !mask.classList.contains('hidden') && subView === 'main') {
+      phoneUseSt = st;
+      draw(false);
+    }
+  }).catch(() => {});
 }
 
 function renderAgentHub() {
   syncPluginStates();
   const primary = getPrimaryBot();
+  if (accentPref() === 'bot' && getActiveBot()?.accent) {
+    setAccentPref('bot', getActiveBot().accent);
+  }
+  const heroCard = $('#zone-hero-card');
+  const emptyEl = $('#zone-empty-bots');
   const glyphEl = $('#zone-hero-glyph');
-  if (glyphEl) glyphEl.innerHTML = renderBotSvg(primary.shape, primary.accent, primary.id);
   const nameEl = $('#zone-hero-name');
-  if (nameEl) nameEl.textContent = primary.name;
+  if (primary) {
+    heroCard?.classList.remove('hidden');
+    emptyEl?.classList.add('hidden');
+    if (glyphEl) glyphEl.innerHTML = renderBotSvg(primary.shape, primary.accent, primary.id);
+  } else {
+    heroCard?.classList.add('hidden');
+    emptyEl?.classList.remove('hidden');
+    if (glyphEl) glyphEl.replaceChildren();
+    const clusterEl = $('#zone-empty-cluster');
+    if (clusterEl && !clusterEl.childElementCount) {
+      const presets = [
+        { shape: 'cobalt-pebble', accent: '#007AFF', seed: 'emp-1' },
+        { shape: 'terra-cloud',   accent: '#FF8A00', seed: 'emp-2' },
+        { shape: 'moss',          accent: '#28C866', seed: 'emp-3' },
+        { shape: 'fox',           accent: '#EC4899', seed: 'emp-4' },
+        { shape: 'sprite',        accent: '#7C5CFF', seed: 'emp-5' }
+      ];
+      clusterEl.innerHTML = presets.map((p, idx) =>
+        `<span class="empty-plush-item ep-${idx}">${renderBotSvg(p.shape, p.accent, p.seed, { styleMode: 'plush' })}</span>`
+      ).join('');
+    }
+  }
+  if (nameEl) {
+    nameEl.textContent = '';
+    nameEl.classList.add('hidden');
+  }
   renderBotRoster();
 
   const strip = $('#zone-microapp-strip');
@@ -6521,18 +8348,24 @@ function renderAgentHub() {
   }
 }
 
-function launchPluginById(id, bot = getActiveBot()) {
+async function launchPluginById(id, bot = getActiveBot()) {
+  if (id === 'phone-use') { command.run('Phone Use'); return; }
+  const pl = listPlugins().find(p => p.id === id);
+  if (id !== 'computer-use' && id !== 'reading-cosmos' && id !== 'news-brief') {
+    const opened = await openPluginBundle(id, pl?.name || '');
+    if (opened) return;
+  }
   const targetBot = bot || getActiveBot();
-  if (id === 'phone-use') { command.run('开启手机控屏'); return; }
+  if (!targetBot) { toast(t('hub.needBot'), 2400, null, '', { isError: true }); return; }
   if (id === 'computer-use') {
     const curUrl = (() => { try { return localStorage.getItem('zone-cu-bridge') || ''; } catch { return ''; } })();
     openBotConversation(targetBot);
     const inp = $('#zone-chat-input');
     if (inp) {
-      inp.value = curUrl ? `电脑控屏 ` : `连接电脑 http://192.168.1.100:8765`;
+      inp.value = curUrl ? `Computer Use ` : `Connect computer `;
       inp.focus();
+      updateSendBtnState();
     }
-    toast(curUrl ? `已绑定本地电脑桥接：${curUrl}` : '输入电脑桥接地址即可遥控本地电脑', 3400);
     return;
   }
   if (id === 'reading-cosmos') {
@@ -6540,11 +8373,15 @@ function launchPluginById(id, bot = getActiveBot()) {
     openBotReaderSheet(targetBot);
     return;
   }
+  if (id === 'news-brief') {
+    deliverNewsPushInChat(targetBot.id);
+    return;
+  }
 }
 async function deliverNewsPushInChat(botId = '', { openChat = true, skipNetwork = false } = {}) {
-  // 新闻推送始终在 Bot 对话页内部呈现（无外部卡片、无独立思潮项目）
   $('#zone-live-card')?.classList.add('hidden');
   const targetBot = listBots().find(b => b.id === botId) || getActiveBot() || getPrimaryBot();
+  if (!targetBot) { toast(t('hub.needBot'), 2400, null, '', { isError: true }); return null; }
   if (openChat) openBotConversation(targetBot);
   if (aiConfigured() && !skipNetwork) {
     await chatWithActiveBot('请帮我检索并简明整理今天全球 AI 与科技领域的 5 条重点动态。');
@@ -6554,11 +8391,11 @@ async function deliverNewsPushInChat(botId = '', { openChat = true, skipNetwork 
     kind: 'news',
     icon: 'cloud',
     provider: '新闻推送',
-    status: aiConfigured() ? '就绪' : '待接入 AI',
+    status: aiConfigured() ? '就绪' : '待连接订阅',
     statusTone: aiConfigured() ? 'ok' : '',
     title: '对话内新闻推送已就绪',
-    detail: '接入你的 Gemini / OpenAI / Codex / Claude API 或本地 CLI 订阅桥接后，Bot 将按设定周期直接在当前对话内实时推送并深入解读。',
-    primaryLabel: aiConfigured() ? '立即深入解读' : '配置 AI 接入'
+    detail: '连接你的 ChatGPT 订阅或电脑端服务后，Bot 将按设定周期直接在当前对话内实时推送并深入解读。',
+    primaryLabel: aiConfigured() ? '立即深入解读' : '连接订阅服务'
   });
   const { thread } = getOrCreateBotThread(targetBot.id);
   thread.updatedAt = Date.now();
@@ -6570,7 +8407,7 @@ async function deliverNewsPushInChat(botId = '', { openChat = true, skipNetwork 
 async function runAutomationItem(auto, opts = {}) {
   $('#zone-live-card')?.classList.add('hidden');
   if (opts?.disabled) return;
-  if (auto?.builtinAction === 'news' || auto?.builtinAction === 'sichao') {
+  if (auto?.builtinAction === 'news') {
     await deliverNewsPushInChat(getActiveBot()?.id || getPrimaryBot()?.id, { openChat: true, skipNetwork: !!opts?.skipNetwork });
     return;
   }
@@ -6580,25 +8417,40 @@ async function runAutomationItem(auto, opts = {}) {
     await chatWithActiveBot(auto.prompt);
   }
 }
+const openImportPackFromHub = (opts = {}) => openBotImportSheet({
+  ...opts,
+  onConnectAi: done => openAccountsSheet({ onClose: done }),
+  onDone: res => {
+    renderAgentHub();
+    triggerCloudSyncSoon();
+    if (res?.bots?.length === 1) {
+      openBotConversation(res.bots[0], { created: true });
+    }
+  }
+});
 const openBotsFromHub = (opts = {}) => {
   $('#toast')?.classList.add('hidden');
   return openBotStudio({
+    onConnectAi: done => openAccountsSheet({ onClose: done }),
     onSelect: (bot, meta) => { $('#toast')?.classList.add('hidden'); openBotConversation(bot, { created: !!meta?.created }); triggerCloudSyncSoon(); },
     onSelectGroup: grp => { $('#toast')?.classList.add('hidden'); openGroupConversation(grp); triggerCloudSyncSoon(); },
     onStatus: msg => { renderAgentHub(); if (!$('#zone-chat-modal')?.classList.contains('hidden')) renderChatBox(taskThreads.find(t => t.id === activeThreadId)); if (msg) toast(msg, 2400); triggerCloudSyncSoon(); },
     onLaunchPlugin: launchPluginById,
     onRunAutomation: runAutomationItem,
     onInspectPlugin: inspectExternalPluginRemote,
+    onImportPack: packOpts => openImportPackFromHub(packOpts),
     ...opts
   });
 };
+window.__zbEditBot = id => openBotsFromHub({ editBotId: id });
 const openConnectAppsFromHub = () => openConnectAppsView({
   cloudApi: getCloudApi(),
   onInspectPlugin: inspectExternalPluginRemote,
-  onChanged: () => { renderAgentHub(); triggerCloudSyncSoon(); },
+  onOpenPlugin: (pid, targetBot) => { closeConnectAppsView(); launchPluginById(pid, targetBot || getPrimaryBot()); },
+  onChanged: () => { renderAgentHub(); if (!$('#zone-chat-modal')?.classList.contains('hidden')) renderChatBox(taskThreads.find(t => t.id === activeThreadId)); triggerCloudSyncSoon(); },
   onToast: (msg, ms) => toast(msg, ms)
 });
-$('#zone-hero-card')?.addEventListener('click', () => openBotConversation(getPrimaryBot()));
+$('#zone-hero-card')?.addEventListener('click', () => { const b = getPrimaryBot(); if (b) openBotConversation(b); });
 $('#btn-hub-profile')?.addEventListener('click', () => openProfileSheet());
 $('#btn-hub-newbot')?.addEventListener('click', () => openBotsFromHub({ startNew: true }));
 $('#btn-hub-plugins')?.addEventListener('click', () => openConnectAppsFromHub());
@@ -6631,13 +8483,15 @@ $('#zone-chat-more-menu')?.addEventListener('click', async e => {
     $('#zone-chat-find-inp')?.focus();
   } else if (act === 'share') {
     const bot = getActiveBot();
+    if (!bot) return;
     const tpl = JSON.stringify({ name: bot.name, shape: bot.shape, accent: bot.accent, rules: bot.rules || '', plugins: getBotPlugins(bot.id) }, null, 2);
     await copyText(tpl);
     toast(`已复制「${bot.name}」模板配置`);
   } else if (act === 'clear') {
+    const activeId = getActiveBot()?.id || '';
     const th = activeGroupId
       ? taskThreads.find(t => t.groupId === activeGroupId)
-      : taskThreads.find(t => t.botId === getActiveBot().id && !t.groupId);
+      : (activeId ? taskThreads.find(t => t.botId === activeId && !t.groupId) : null);
     if (th) {
       th.messages = [];
       th.lastHandoff = null;
@@ -6686,20 +8540,63 @@ $('#chat-pick-file')?.addEventListener('change', async e => {
   }
   renderPendingAttachments();
 });
-$('#zone-chat-mic')?.addEventListener('click', () => command.openBar({ listen: true }));
-for (const ev of ['input', 'compositionupdate', 'compositionend', 'keyup', 'change']) {
-  $('#zone-chat-input')?.addEventListener(ev, () => updateSendBtnState());
+document.getElementById('zone-chat-mic')?.addEventListener?.('click', () => {});
+$('#zone-chat-input')?.addEventListener('compositionstart', () => { isImeComposing = true; imeComposingText = '1'; updateSendBtnState(); });
+$('#zone-chat-input')?.addEventListener('compositionupdate', e => { isImeComposing = true; imeComposingText = e.data || imeComposingText || '1'; updateSendBtnState(); });
+$('#zone-chat-input')?.addEventListener('compositionend', () => { isImeComposing = false; imeComposingText = ''; requestAnimationFrame(updateSendBtnState); });
+$('#zone-chat-input')?.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !isImeComposing) {
+    e.preventDefault();
+    $('#zone-chat-form')?.requestSubmit?.();
+  }
+});
+for (const ev of ['input', 'beforeinput', 'textInput', 'change', 'paste']) {
+  $('#zone-chat-input')?.addEventListener(ev, e => {
+    if (ev === 'beforeinput' && e?.data && isImeComposing) imeComposingText = String(e.data);
+    else if (ev === 'input' && !isImeComposing) imeComposingText = '';
+    updateSendBtnState();
+    requestAnimationFrame(updateSendBtnState);
+  });
 }
-$('#zone-chat-input')?.addEventListener('focus', () => $('#zone-chat-modal')?.classList.add('typing'));
-$('#zone-chat-input')?.addEventListener('blur', () => $('#zone-chat-modal')?.classList.remove('typing'));
+let chatSendWatchTimer = null;
+$('#zone-chat-input')?.addEventListener('focus', () => {
+  $('#zone-chat-modal')?.classList.add('typing');
+  applyAvatarStateToDom('look_at_user');
+  clearInterval(chatSendWatchTimer);
+  chatSendWatchTimer = setInterval(updateSendBtnState, 120);
+  updateSendBtnState();
+});
+$('#zone-chat-input')?.addEventListener('blur', () => {
+  isImeComposing = false;
+  imeComposingText = '';
+  $('#zone-chat-modal')?.classList.remove('typing');
+  applyAvatarStateToDom('idle');
+  clearInterval(chatSendWatchTimer);
+  chatSendWatchTimer = null;
+  updateSendBtnState();
+});
+$('#btn-self-drive-stop')?.addEventListener('click', () => {
+  haptic('medium');
+  abortActiveSelfDrive('已手动停止自主执行');
+});
 $('#zone-chat-form')?.addEventListener('submit', async e => {
   e.preventDefault();
+  if (selfDrive.getSession()) {
+    selfDrive.stop('已发送新指令，上一轮自主执行已停止');
+    stopPhoneUse().catch(() => {});
+  }
   const inp = $('#zone-chat-input');
   const text = (inp?.value || '').trim();
   const atts = pendingAttachments.splice(0);
+  isImeComposing = false;
+  imeComposingText = '';
   renderPendingAttachments();
   if (!text && !atts.length) return;
-  if (inp) inp.value = '';
+  haptic('medium');
+  if (inp) {
+    inp.value = '';
+    resizeChatInput(inp);
+  }
   updateSendBtnState();
   if (activeGroupId) {
     await chatWithActiveGroup(text, atts);
@@ -6708,7 +8605,7 @@ $('#zone-chat-form')?.addEventListener('submit', async e => {
   }
   const DIRECT_CHAT_CMD_OPS = new Set([
     'batchImport', 'importBooks', 'importUrl', 'phoneUse', 'phoneUseSetup',
-    'computerUse', 'setComputerBridge', 'openBotStudio',
+    'computerUse', 'setComputerBridge', 'hostTask', 'deviceTask', 'deviceTaskRetry', 'openBotStudio',
     'pinShortcut', 'craftApp', 'setOpds', 'styleUi', 'resetUi'
   ]);
   const ops = !atts.length ? parseNaturalCommands(text, { reading: false, pane: currentPane() }) : [];
@@ -6726,6 +8623,89 @@ $('#zone-chat-form')?.addEventListener('submit', async e => {
 applyThemePlugin(getActiveThemePlugin());
 renderAgentHub();
 startBotLifeEngine();
+try { resumeInterruptedDeviceTasks(t => deviceTaskCardUpdater(t.botId, t.cardId)); } catch {}
+
+function stripLeakedBotMarkup(raw = '') {
+  return String(raw || '')
+    .replace(/<(?:think|thinking|thought)>[\s\S]*?<\/(?:think|thinking|thought)>/gi, '')
+    .replace(/<\/?\s*[｜|]\s*DSML\s*[｜|][\s\S]*$/i, '')
+    .replace(/<\|tool_calls_section_begin\|>[\s\S]*$/i, '')
+    .replace(/<(?:function_calls|tool_call)>[\s\S]*?<\/(?:function_calls|tool_call)>/gi, '')
+    .trim();
+}
+
+function compactThreadMessages(thread, maxKeep = 24) {
+  if (!thread || !Array.isArray(thread.messages) || thread.messages.length <= maxKeep + 8) return false;
+  const old = thread.messages.slice(0, thread.messages.length - maxKeep);
+  const summaryLines = old
+    .filter(m => m && (m.role === 'user' || m.role === 'assistant') && (m.content || m.text))
+    .slice(-8)
+    .map(m => `${m.role === 'user' ? '用户' : 'Bot'}: ${stripLeakedBotMarkup(m.content || m.text).slice(0, 80)}`);
+  thread.summary = summaryLines.join('\n');
+  thread.messages = thread.messages.slice(-maxKeep);
+  saveTaskThreads();
+  return true;
+}
+
+initDesktopWorkspace({
+  getActiveGroupId: () => activeGroupId,
+  getActiveThread: () => taskThreads.find(t => t.id === activeThreadId) || null,
+  onBotUpdated: () => {
+    renderBotRoster();
+    const th = taskThreads.find(t => t.id === activeThreadId);
+    if (th) renderChatBox(th);
+  },
+  compactActiveThread: () => {
+    const th = taskThreads.find(t => t.id === activeThreadId);
+    if (!th) return false;
+    const ok = compactThreadMessages(th, Math.max(6, Math.floor((th.messages?.length || 0) / 2)));
+    if (ok) renderChatBox(th);
+    return ok;
+  },
+  sendQueuedMessage: async item => {
+    if (!item?.text) return;
+    if (item.targetType === 'group') {
+      const grp = listGroups().find(g => g.id === item.targetId);
+      if (grp) {
+        openGroupConversation(grp);
+        await chatWithActiveGroup(item.text, []);
+      }
+    } else {
+      const target = listBots().find(b => b.id === item.targetId) || getActiveBot();
+      if (target) {
+        openBotConversation(target);
+        await chatWithActiveBot(item.text, []);
+      }
+    }
+    renderAgentHub();
+  },
+  readPluginBundleHtml: async pid => {
+    const rec = await getPluginBundle(pid);
+    return rec?.html || '';
+  },
+  openAutomations: () => openBotsFromHub({ initialTab: 'automations' }),
+  openPluginsManager: () => openConnectAppsFromHub(),
+  openMemory: () => openZoneMemorySheet('global'),
+  openSettings: () => openProfileSheet(),
+  openNewBot: opts => openBotsFromHub({ startNew: true, ...(opts || {}) }),
+  openImportPack: opts => openImportPackFromHub(opts),
+  openNewGroup: () => {
+    if (listBots().length < 2) openBotsFromHub({ startNew: true });
+    else openBotsFromHub({ startNewGroup: true });
+  }
+});
+
+$('#zone-chat-input')?.addEventListener('input', e => {
+  if (e.isTrusted && selfDrive.getSession()) {
+    abortActiveSelfDrive('已由你接管输入，自主执行已停止');
+  }
+  resizeChatInput(e.target);
+  const g = document.querySelector('#zone-chat-modal .bot-chat-av .bot-glyph');
+  if (!g) return;
+  const len = String(e.target?.value || '').length;
+  const driftX = Math.min(3.6, Math.max(-3.6, ((len % 14) - 7) * 0.45));
+  triggerBotGaze(g, driftX, 2.8, 1600, driftX * 0.55, 1.8, driftX * 0.85);
+});
 consumeLaunchDeepLink(openDeepLink);
 syncToAndroidWidget();
 syncEdgeDockFromNative();
@@ -6744,4 +8724,21 @@ setInterval(() => {
   }
 }, 18000);
 
-window.__app = { db, openBook, closeBook, importFiles, importBlob, importArticleUrl, handleBack, openDeepLink, openMicroApp, closeMicroApp, isMicroAppOpen, pinToDesktop, postChatCard, requestChatConfirm, openBotConversation, openGroupConversation, openBotReaderSheet, relayBotToBotMessage, buildSecondBrainContext, dockToRightEdge, undockFromRightEdge, shareReadingItem, startInlineStackRename, mergeShelfTargets, toggleStack, markNewlyImported, runAutomationItem, deliverNewsPushInChat, openProfileSheet, getCloudSession, syncNow: () => syncNow({ apiBase: getCloudApi(), onApplied: reloadFromCloudSync }), get engine() { return engine; }, renderLibrary, stacks: { list: listStacks }, runCommand: text => command.run(text), openCommand: opts => command.openBar(opts), openPeek: openBookPeek, closePeek: closeBookPeek, openAuthGate, getAuthUser, getOpdsUrl, setOpdsUrl };
+const botOs = {
+  createDurableTask,
+  runDurableTaskSync,
+  getDurableTask,
+  listDurableTasks,
+  transitionDurableTask,
+  registerLocalApproval,
+  decideLocalApproval,
+  evaluateLocalToolPolicy,
+  mapTaskStatusToAvatarState,
+  probeHostGateway,
+  getHostConnectionState,
+  stripLeakedBotMarkup,
+  compactThreadMessages,
+  VERIFIED_CAPABILITIES
+};
+
+window.__app = { db, openBook, closeBook, importFiles, importBlob, importArticleUrl, handleBack, openDeepLink, openMicroApp, closeMicroApp, isMicroAppOpen, pinToDesktop, postChatCard, requestChatConfirm, openBotConversation, openGroupConversation, openBotReaderSheet, relayBotToBotMessage, buildSecondBrainContext, dockToRightEdge, undockFromRightEdge, shareReadingItem, startInlineStackRename, mergeShelfTargets, toggleStack, markNewlyImported, runAutomationItem, deliverNewsPushInChat, openProfileSheet, getCloudSession, syncNow: () => syncNow({ apiBase: getCloudApi(), onApplied: reloadFromCloudSync }), get engine() { return engine; }, renderLibrary, stacks: { list: listStacks }, runCommand: text => command.run(text), openCommand: opts => command.openBar(opts), openPeek: openBookPeek, closePeek: closeBookPeek, openAuthGate, getAuthUser, getOpdsUrl, setOpdsUrl, botOs, selfDrive, EYE_STYLES, triggerBotBlink, triggerBotGaze, isHapticsEnabled, setHapticsEnabled };

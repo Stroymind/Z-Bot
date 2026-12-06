@@ -1,8 +1,5 @@
-// 深空星海：确定性的星域布局 + Canvas 2D 星空与星图 + 可聚焦的星体按钮。
-// 天空画布不倾斜；星图平面（画布 + 按钮）在 2.5D 模式下用 CSS 3D 倾斜，按钮反向旋转成为立起的标牌。
 const TAU = Math.PI * 2;
 const GOLDEN = 2.399963229728653;
-// 印象派油画夜空光谱（群青、钴蓝、暮紫、天青、松石绿、拿坡里黄、暖金）
 const PALETTE = [212, 42, 194, 242, 34, 204, 226, 48];
 export const TILT_DEG = 34;
 const TILT_PAN = 1 / Math.cos(TILT_DEG * Math.PI / 180);
@@ -32,7 +29,6 @@ const lerpRgb = (a, b, t) => [Math.round(lerp(a[0], b[0], t)), Math.round(lerp(a
 const lerpHue = (a, b, t) => { let d = ((b - a + 540) % 360) - 180; return (a + d * t + 360) % 360; };
 const rgbCss = (c, a = 1) => a >= 1 ? `rgb(${c[0]},${c[1]},${c[2]})` : `rgba(${c[0]},${c[1]},${c[2]},${a})`;
 
-/* ---------- 印象派四时光影调色板（晨曦 · 印象日出 / 晴蓝 · 睡莲光波 / 暮色 · 紫金黄昏 / 星夜 · 梵高星夜） ---------- */
 const MOOD_PRESET = {
   dawn: {
     skyTop: [20, 35, 61], skyMid: [35, 55, 86], skyBot: [44, 45, 72],
@@ -80,7 +76,6 @@ export function themeForHour(hour) {
   const t = rawT * rawT * (3 - 2 * rawT);
   const a = MOOD_PRESET[k0[1]], b = MOOD_PRESET[k1[1]];
   const isNight = h < 5.6 || h > 19.6;
-  // 随真实时辰沿天穹高位弧线缓行的印象派日/月光影（留出中庭画布给星群与艺术字）
   let orbX, orbY, orbKind;
   if (isNight) {
     const u = h >= 19.6 ? (h - 19.6) / 10 : (h + 4.4) / 10;
@@ -122,7 +117,6 @@ function currentHour(mood) {
   return d.getHours() + d.getMinutes() / 60;
 }
 
-/* ---------- 布局：同样的笔记永远落在同样的位置 ---------- */
 export function layoutCosmos(notes, links, kindOf = () => 'note') {
   const list = (notes || []).slice().sort(byId);
   const ids = new Set(list.map(n => n.id));
@@ -271,7 +265,6 @@ export function layoutCosmos(notes, links, kindOf = () => 'note') {
   };
 }
 
-/* ---------- 预渲染的光斑与域扭曲 fBm 体积星云 ---------- */
 function canvas(w, h = w) { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
 const smoothstep = (e0, e1, x) => { const t = clamp((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t); };
 function makeNoise(seed) {
@@ -308,7 +301,6 @@ function glowSprite(hue, sat = 72) {
   return c;
 }
 
-// 真实猪鬃毛刷印象派油画笔触（多根微偏毛丝叠画，彻底告别平滑胶囊棒质感）
 function paintBristle(g, pts, wid, bodyCol, sheenCol, shadowCol, rnd) {
   if (pts.length < 2) return;
   const trace = (ox, oy, trim = 0) => {
@@ -339,7 +331,6 @@ function paintBristle(g, pts, wid, bodyCol, sheenCol, shadowCol, rnd) {
     g.lineWidth = wid * 0.52;
     trace(-nx * wid * 0.34, -ny * wid * 0.34, 0.08);
   }
-  // 3 缕紧密并排的油画毛刷丝，长度与位置微错，呈现真实厚涂油画拉丝肌理
   g.strokeStyle = bodyCol;
   g.lineWidth = wid * 0.58;
   trace(0, 0, 0);
@@ -428,7 +419,6 @@ function buildWorldField(model, theme) {
       const vm = clamp(vSum / (p + 0.001), 0, 1);
       warmGrid[gi] = wm; tealGrid[gi] = tm; violetGrid[gi] = vm;
       if (v < 0.03) continue;
-      // 随当前时辰变化的莫奈油画底色罩染
       const wash = smoothstep(0.03, 1.0, v);
       const base = th.skyMid, wA = th.washA, wB = th.washB, wC = th.washC;
       const r = base[0] * 0.4 + wash * (wA[0] * (0.35 + wm * 0.45) + wB[0] * (0.28 + tm * 0.25) + wC[0] * (0.2 + vm * 0.28));
@@ -443,7 +433,6 @@ function buildWorldField(model, theme) {
   }
   lg.putImageData(img, 0, 0);
 
-  // 高清纯印象派油画画布：抒情起伏的夜风短排笔
   const scale = 3.2;
   const CW = Math.round(GW * scale), CH = Math.round(GH * scale);
   const c = canvas(CW, CH), g = c.getContext('2d');
@@ -475,7 +464,6 @@ function buildWorldField(model, theme) {
     return [vx / norm, vy / norm];
   };
 
-  // 第一遍：大笔湿画晕染
   for (let sy = 6; sy < GH - 6; sy += 5.4) {
     for (let sx = 6; sx < GW - 6; sx += 5.4) {
       const gx = sx + (rnd() - 0.5) * 4.5, gy = sy + (rnd() - 0.5) * 4.5;
@@ -494,7 +482,6 @@ function buildWorldField(model, theme) {
     }
   }
 
-  // 第二遍：中号猪鬃毛刷短排笔 + 收集 54 缕实时流动的活笔触（60fps 微动呼吸）
   const stepGrid = 2.6;
   const seeds = [];
   for (let sy = 5; sy < GH - 5; sy += stepGrid) {
@@ -558,7 +545,6 @@ function buildWorldField(model, theme) {
       sheen = `hsla(${liveH - 10},${(sat + 10).toFixed(0)}%,${Math.min(78, liveLum + 16).toFixed(0)}%,${(a * 0.6).toFixed(3)})`;
     }
     paintBristle(g, pts, wid, body, sheen, shadow, rnd);
-    // 抽样少量明亮云风路径作为实时微动光影笔触（世界坐标）
     if (v > 0.16 && liveStrokes.length < 56 && rnd() < 0.045) {
       const [vx, vy] = windVec(gx, gy);
       const wx = x0 + (gx / (GW - 1)) * W, wy = y0 + (gy / (GH - 1)) * H;
@@ -592,7 +578,6 @@ function skyField(seed = 20261120) {
   }));
 }
 
-/* ---------- 渲染器 ---------- */
 export class Cosmos {
   constructor({ stage, plane, world, sky, map, mood = 'auto', onSelect, onBackground, onView, onDiveIn }) {
     Object.assign(this, { stage, plane, world, sky, map, onSelect, onBackground, onView, onDiveIn });
@@ -675,7 +660,6 @@ export class Cosmos {
     this.kick();
   }
 
-  /* 尺寸 */
   resize() {
     const SW = this.stage.clientWidth, SH = this.stage.clientHeight;
     const PW = this.plane.offsetWidth, PH = this.plane.offsetHeight;
@@ -691,7 +675,6 @@ export class Cosmos {
     this.kick();
   }
   paintBackdrop(W, H, dpr, theme) {
-    // 100% 纯粹印象派油画天幕（随真实时辰在晨曦/晴蓝/暮色/星夜间连续流转）
     const th = theme || this.theme || themeForHour(23);
     const c = canvas(Math.round(W * dpr), Math.round(H * dpr)), g = c.getContext('2d');
     g.scale(dpr, dpr);
@@ -702,7 +685,6 @@ export class Cosmos {
     g.fillStyle = bg; g.fillRect(0, 0, W, H);
     const fbm = makeNoise(42422026), rnd = seeded(18890619);
     const M = Math.max(W, H);
-    // 莫奈式大笔油画罩染底晕
     const washes = [
       [W * 0.34, H * 0.38, M * 0.66, rgbCss(th.washA, 0.24)],
       [W * 0.72, H * 0.62, M * 0.58, rgbCss(th.washB, 0.18)],
@@ -715,7 +697,6 @@ export class Cosmos {
       g.fillStyle = grd; g.fillRect(0, 0, W, H);
     }
 
-    // 第一遍宽笔柔刷底云 + 第二遍致密毛刷油画排笔
     const broad = clamp(Math.round(M / 14), 48, 72);
     for (let sy = -broad; sy < H + broad; sy += broad * 0.72) {
       for (let sx = -broad; sx < W + broad; sx += broad * 0.85) {
@@ -759,7 +740,6 @@ export class Cosmos {
         paintBristle(g, pts, wid, body, sheen, null, rnd);
       }
     }
-    // 随时间在天穹缓行的纯印象派油画日/月（弯月为丰润厚涂新月 + 致密弯弧柔光月晕，绝无直棍散笔）
     const ox = W * th.orbX, oy = H * th.orbY, orbR = clamp(Math.min(W, H) * 0.044, 17, 27);
     const orbGlow = g.createRadialGradient(ox, oy, 0, ox, oy, orbR * 5.8);
     orbGlow.addColorStop(0, `hsla(${th.orbHue + 6},88%,82%,.42)`);
@@ -769,7 +749,6 @@ export class Cosmos {
     g.fillStyle = orbGlow; g.beginPath(); g.arc(ox, oy, orbR * 5.8, 0, TAU); g.fill();
 
     if (th.orbKind === 'moon') {
-      // 1. 梵高式致密柔和弯弧月晕（真实圆弧曲率短排笔，层层晕染过渡到夜空，彻底告别直线火柴棍）
       g.save();
       g.lineCap = 'round';
       for (let ring = 0; ring < 5; ring++) {
@@ -800,11 +779,9 @@ export class Cosmos {
           );
         }
       }
-      // 2. 饱满温润的雕塑感油画新月（淡蓝灰月影球体 + 裁剪内厚涂渐变笔触 + 象牙金高光）
       const r = orbR * 0.88;
       g.translate(ox, oy);
       g.rotate(-0.36);
-      // 极淡的暗面月影（地照灰光），赋予新月真实的圆润立体球感
       const earthshine = g.createRadialGradient(-r * 0.15, 0, r * 0.1, 0, 0, r);
       earthshine.addColorStop(0, 'rgba(72,96,148,0.22)');
       earthshine.addColorStop(0.75, 'rgba(36,52,96,0.16)');
@@ -812,7 +789,6 @@ export class Cosmos {
       g.fillStyle = earthshine;
       g.beginPath(); g.arc(0, 0, r * 0.96, 0, TAU); g.fill();
 
-      // 构造饱满舒展的新月剪裁路径（外弧与优雅偏心内弧自然收尖）
       const crescent = new Path2D();
       const tipA = Math.PI * 0.6;
       const sx = Math.cos(-tipA) * r, sy = Math.sin(-tipA) * r;
@@ -821,7 +797,6 @@ export class Cosmos {
       crescent.bezierCurveTo(r * 0.56, r * 0.66, r * 0.56, -r * 0.66, sx, sy);
       crescent.closePath();
 
-      // 柔和外溢月华
       g.save();
       g.shadowColor = 'rgba(255,232,148,0.72)';
       g.shadowBlur = orbR * 0.72;
@@ -834,7 +809,6 @@ export class Cosmos {
       g.fill(crescent);
       g.restore();
 
-      // 在新月剪裁区内点染细腻的油画厚涂笔触与亮边光泽
       g.save();
       g.clip(crescent);
       for (let i = 0; i < 16; i++) {
@@ -854,7 +828,6 @@ export class Cosmos {
       g.restore();
       g.restore();
     } else {
-      // 莫奈《印象·日出》顺风霞光 + 厚涂柔光日轮
       for (let i = 0; i < 52; i++) {
         const a = rnd() * TAU;
         const dist = orbR * (0.95 + Math.pow(rnd(), 0.72) * 3.4);
@@ -904,7 +877,6 @@ export class Cosmos {
       }
     }
 
-    // 柔和油画暗角收束视心
     const vig = g.createRadialGradient(W * 0.5, H * 0.48, Math.min(W, H) * 0.28, W * 0.5, H * 0.5, Math.max(W, H) * 0.86);
     vig.addColorStop(0, 'rgba(0,0,0,0)');
     vig.addColorStop(1, 'rgba(5,10,24,.46)');
@@ -912,7 +884,6 @@ export class Cosmos {
     return c;
   }
 
-  /* 模型 */
   setModel(model) {
     this.model = model;
     this.byId = new Map(model.stars.map(s => [s.id, s]));
@@ -972,7 +943,6 @@ export class Cosmos {
     this.kick();
   }
 
-  /* 相机 */
   bounds(ids) {
     const stars = ids ? ids.map(id => this.byId.get(id)).filter(Boolean) : this.model.stars;
     if (!stars.length) return { x0: -120, x1: 120, y0: -120, y1: 120 };
@@ -1056,7 +1026,6 @@ export class Cosmos {
     this.raf = requestAnimationFrame(this.frame);
   }
 
-  /* 指针：单指平移、双指捏合、滚轮缩放、点空白处取消选择 */
   bind() {
     const st = this.stage;
     const center = () => { const r = st.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; };
@@ -1176,7 +1145,6 @@ export class Cosmos {
   }
   pan(dx, dy) { this.tween = null; this.cam.x += dx; this.cam.y += dy; this.userMoved = true; this.changed(); }
 
-  /* 帧循环：有动画时持续绘制；减少动态效果时只在需要时绘制 */
   frame(t) {
     this.raf = 0;
     if (!this.active || !this.SW) return;
@@ -1239,7 +1207,6 @@ export class Cosmos {
     const k = this.cam.k, lod = this.lod;
     const rank = s => (s.id === this.focus ? 1000 : this.near.has(s.id) ? 500 : 0) + (s.mag === 'beacon' ? 100 : s.mag === 'star' ? 50 : 0) + s.score;
     const allowed = s => this.near.has(s.id) || s.mag === 'beacon' || (lod !== 'far' && s.mag === 'star') || lod === 'near';
-    // 平视时星点本身也是障碍；靠近屏幕右缘时优先向左翻，避免艺术字贴边。2.5D 时试多层丝线高度。
     const taken = this.tilt ? [] : this.model.stars.map(s => ({ id: s.id, x0: s.x * k - 10, x1: s.x * k + 10, y0: s.y * k - 10, y1: s.y * k + 10 }));
     for (const s of this.model.stars.slice().sort((a, b) => rank(b) - rank(a) || byId(a, b))) {
       const btn = this.buttons.get(s.id);
@@ -1269,7 +1236,6 @@ export class Cosmos {
   paintSky(t, animate) {
     const g = this.skyCtx, dpr = this.dpr, W = this.SW, H = this.SH;
     const th = this.theme;
-    // 深空多层景深视差：缩放和平移时天穹以更柔和的比率随之呼吸伸缩，避免前景星云像孤立平面漂浮
     const skyScale = 1.07 + clamp((this.cam.k - 0.72) * 0.08, -0.02, 0.16);
     const maxShiftX = this.sky.width * (skyScale - 1) * 0.45;
     const maxShiftY = this.sky.height * (skyScale - 1) * 0.45;
@@ -1294,7 +1260,6 @@ export class Cosmos {
     }
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // 1. 实时流动的天穹印象派微风笔触（轻缓流转、呼吸淡入淡出）
     if (animate) {
       g.lineCap = 'round';
       for (const d of this.skyDrifts) {
@@ -1314,7 +1279,6 @@ export class Cosmos {
         g.quadraticCurveTo(x0 + dx * 0.5 - dy * 0.14, y0 + dy * 0.5 + dx * 0.14, x0 + dx, y0 + dy);
         g.stroke();
       }
-      // 日/月柔和呼吸光潮（同步随天穹视差微动）
       const ox = W * 0.5 + (W * (th.orbX - 0.5)) * skyScale + panX / dpr;
       const oy = H * 0.5 + (H * (th.orbY - 0.5)) * skyScale + panY / dpr;
       const pulse = 0.5 + 0.5 * Math.sin(t * 0.0009);
@@ -1326,7 +1290,6 @@ export class Cosmos {
       g.beginPath(); g.arc(ox, oy, hr, 0, TAU); g.fill();
     }
 
-    // 2. 随四时明暗自适应的三层远景繁星（独立缩放视差，呈现真正深空纵深）
     const sa = th.starAlpha;
     for (const L of this.field) {
       const ox = this.cam.x * L.f, oy = this.cam.y * L.f;
@@ -1346,7 +1309,6 @@ export class Cosmos {
       }
     }
 
-    // 3. 偶发印象派油画流星（每 9 秒划过一抹暖金笔痕，安静诗意）
     if (animate && sa > 0.65) {
       const cycle = 9200, dur = 1350;
       const idx = Math.floor(t / cycle), local = t % cycle;
@@ -1390,7 +1352,6 @@ export class Cosmos {
 
     if (!stars.length) { this.paintBeacon(g, 0, 0, 42, zs, t, animate, 1, px); return; }
 
-    // 1. 纯粹印象派油画云气与实时流动短排笔层（支持四时平滑过渡 + 呼吸光潮 + 活笔触）
     if (this.worldField) {
       const wf = this.worldField;
       const baseA = (lod === 'far' ? 0.92 : lod === 'mid' ? 0.84 : 0.7) * (focus ? 0.55 : 1);
@@ -1410,7 +1371,6 @@ export class Cosmos {
         g.globalAlpha = baseA * tide;
         g.drawImage(wf.canvas, wf.x0 + sx, wf.y0 + sy, wf.W, wf.H);
       }
-      // 实时微动油画笔触：沿星域风场轻盈流淌，仿佛莫奈水面反光与星夜流动气旋
       if (animate && wf.liveStrokes?.length) {
         g.lineCap = 'round';
         for (const st of wf.liveStrokes) {
@@ -1431,7 +1391,6 @@ export class Cosmos {
       g.globalAlpha = 1;
     }
 
-    // 1.5 点击星体绽放的印象派笔触涟漪（如星光点落水面，1.25 秒自然消散）
     if (animate && this.ripples.length) {
       g.lineCap = 'round';
       this.ripples = this.ripples.filter(rp => {
@@ -1453,7 +1412,6 @@ export class Cosmos {
       });
     }
 
-    // 2. 画中艺术大题字（霞鹜文楷 / 楷书手书题款；2.5D 聚焦星体时该星域退隐，绝不与悬空艺术字重叠）
     const focusSec = focus ? this.byId.get(focus)?.sector : null;
     for (const s of sectors) {
       const sameFocus = focusSec === s.name;
@@ -1475,7 +1433,6 @@ export class Cosmos {
       g.restore();
     }
 
-    // 3. 印象派星光流连线（温润金白光带 + 细碎微光浮尘）
     g.lineCap = 'round';
     for (const l of lanes) {
       const a = this.byId.get(l.a), b = this.byId.get(l.b);
@@ -1516,7 +1473,6 @@ export class Cosmos {
       g.globalAlpha = 1;
     }
 
-    // 4. 印象派厚涂发光星体（入画柔光苏醒 + 梵高《星夜》手绘圆弧暖金星晕）
     const enterP = animate && this.enterAt ? clamp((t - this.enterAt) / 720, 0, 1) : 1;
     for (const s of stars) {
       const wake = enterP < 1 ? smoothstep(0, 1, clamp((enterP - (s.phase / TAU) * 0.35) / 0.65, 0, 1)) : 1;
@@ -1529,7 +1485,6 @@ export class Cosmos {
         g.globalAlpha = 0.74 * fade * tw;
         g.drawImage(this.sprite(44, 72), s.x - px(H / 2), s.y - px(H / 2), px(H), px(H));
         g.globalCompositeOperation = 'source-over';
-        // 一圈温润的手绘星晕短弧
         g.lineCap = 'round';
         g.strokeStyle = `rgba(254,234,174,${0.56 * fade * tw})`;
         g.lineWidth = px(2.0 * zs);
@@ -1542,7 +1497,6 @@ export class Cosmos {
         g.fillStyle = '#fff9e6';
         g.beginPath(); g.arc(s.x, s.y, px(3.0 * zs), 0, TAU); g.fill();
       } else {
-        // 未连接孤星：静谧柔雾微光圆点
         const breath = animate ? 0.5 + 0.5 * Math.sin(t * 0.0015 + s.phase) : 0.6;
         const H = 28 * zs;
         g.globalCompositeOperation = 'screen';
@@ -1562,7 +1516,6 @@ export class Cosmos {
         g.beginPath(); g.arc(s.x, s.y, px(2.0 * zs), 0, TAU); g.fill();
       }
       if (s.id === focus) {
-        // 选中光晕：柔和印象派暖金宽笔环（替代硬白 UI 细圈）
         const pulse = animate ? Math.sin(t * 0.0032) * 2.2 : 0;
         const R = px((s.mag === 'beacon' ? 28 : 16) * zs + pulse);
         g.lineCap = 'round';
@@ -1577,7 +1530,6 @@ export class Cosmos {
     }
   }
   paintBeacon(g, x, y, hue, zs, t, animate, alpha, px, phase = 0) {
-    // 梵高《星夜》厚涂发光主星：暖黄光晕 + 手绘断续油画同心弧笔触 + 温润奶油星核
     const halo = 112 * zs, core = 44 * zs;
     g.globalCompositeOperation = 'screen';
     g.globalAlpha = 0.56 * alpha;
@@ -1603,7 +1555,6 @@ export class Cosmos {
         g.stroke();
       }
     });
-    // 厚涂奶油金圆润星核（无几何尖刺）
     g.globalAlpha = alpha;
     g.fillStyle = '#fff5d4';
     g.beginPath(); g.arc(x, y, px(4.6 * zs), 0, TAU); g.fill();
