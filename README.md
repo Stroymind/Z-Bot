@@ -1,110 +1,79 @@
-# Zone
+# Zbot & Zone 阅读器插件（原「书房 / My-reader」）
 
-AI / developer handoff: [HANDOFF.md](HANDOFF.md).
+[![Android CI](https://github.com/Stroymind/My-reader/actions/workflows/android.yml/badge.svg)](https://github.com/Stroymind/My-reader/actions/workflows/android.yml)
+[![Pages](https://github.com/Stroymind/My-reader/actions/workflows/pages.yml/badge.svg)](https://github.com/Stroymind/My-reader/actions/workflows/pages.yml)
 
-个人知识管理系统。阅读是知识输入的一部分，摘录、笔记、关联、图谱与 AI 共同构成工作台。书、阅读进度、书签、划线、批注和笔记都只保存在你自己的设备上，不会上传到服务器，也不需要注册账号。
+> **Build in Public**：本项目从最初的极简离线电子书阅读器 **「书房 (`My-reader`)」** 起步，经 **「Zone」** 无边框三层空间与印象派星海知识图谱演进，现已重构为 **个人 AI 智能体工作台 `Zbot 5.4.2`** 与可独立提取挂载的 **全格式阅读器插件（`Zbot-Reader-Plugin`）**。  
+> 完整版本演进与取舍记录请见 [CHANGELOG.md](CHANGELOG.md)。
 
-可以在手机浏览器里打开，也可以安装真正的 Android 应用。两边是同一套界面。
+---
 
-从一次阅读开始：把句子留下来，整理成笔记，再把笔记连成自己的知识网络。需要时，可以让模型解释或回答；没有密钥时，仍然可以用本地抽出的要点。
+## 核心特性
 
-## 在线使用
+### 1. 独立阅读器插件（`Zbot-Reader-Plugin`）
+- **全格式本地解析与离线存储**：原生支持 `EPUB`（含 `EPUB2/3` 修复与国标编码）、`PDF`、`TXT`、`Markdown`、`DOCX`、`MOBI/AZW3`、`SRT/VTT` 字幕及图片画册；书库、阅读进度、划线、批注与笔记全部存储在本地设备（IndexedDB + 本地知识图谱），不上传阅读文件。
+- **无边框三层空间与物理手势**：
+  - **流（Stream）**：书库卡片、长按物理拖拽叠堆（Card Stacks）与拖拽到底部删除区；双指捏合两张书卡合堆、双指垂直张合展开/收起卡堆；空白处双指语义缩放在「流 ↔ 知识 ↔ 星海」之间切换。
+  - **知识（Knowledge）**：纯画布无冗余按钮笔记编辑器，支持 `[[双向链接]]`、摘录/批注/问答与 Markdown 大纲导出，支持 PC 本地 `ObsidianVault` 一键写入。
+  - **星海（Cosmos）**：Canvas 印象派星海图谱，随本地时辰变化天色，支持星点邻域聚焦、跳转原文与知识探索。
+- **全域黑白墨水屏模式（`E-Ink`）**：支持一键开关高对比纯黑白无动画渲染，含长按漂浮卡、底部删除热区、弹出窗与合堆提示框的全域灰度高对比适配。
+- **独立指令栏与多模型 AI 解读**：`Ctrl+K` 或底栏上滑唤起指令胶囊，兼容 OpenAI / OpenAI Responses / Anthropic Claude / Gemini / DeepSeek / OpenRouter / 本地 CLI Bridge。
 
-https://stroymind.github.io/My-reader/
+### 2. Zbot 智能体平台（`v5.4.2`）
+- **多机器人对等协同与 3D/2D 分离设计**：支持 12 款 3D 毛绒角色与 2D 几何角色独立绑定模型、挂载隔离技能插件与多 Bot 群聊。
+- **自主发消息（`self_message`）与三层自动停止**：内置顶部实时停止条、`e.isTrusted` 人类输入抢占、`Dice bigram` 重复自检与提交后界面停滞检测，防止手机控屏或自驱流程死循环。
+- **一键导入外部 Bot 包（`bot-importer.js`）**：支持 `.zip` / `.json` / `.md`（含 `SKILL.md`、隔离记忆与定时任务，带压缩包资源上限保护），幂等更新不重复建档。
+- **端云一体（Android APK + PC 桌面伴侣服务）**：支持本地 `ai-bridge` 桌面订阅桥接、手机端 6 位配对码单次交换鉴权、`sichao-server`（FastAPI Bot OS + 站点作用域加密凭据保险库）。
 
-在浏览器里选择“添加到主屏幕”，得到的是网页快捷方式。要装成手机上的普通应用，请用下面的安装包。
+---
 
-## 安装 Android 应用
+## 演进路线（Build in Public 里程碑）
 
-安装包由仓库的 GitHub Actions 自动构建。请只从本仓库下载。
+| 版本 / Tag | 日期 | 核心突破 |
+|---|---|---|
+| `1.0 – 1.2` (`My-reader`) | 2026-11-04 ~ 11-07 | 「书房」起点：多格式离线阅读器、端侧划线与双语对照、PWA 与首版 Android APK |
+| `1.3 – 4.0` (`zone-v4.0-stable`) | 2026-11-11 ~ 11-21 | 更名为 **Zone**：流 / 知识 / 星海三层无边框空间、Card Stacks、Z 轴语义缩放 |
+| `zone-v5.0` | 2026-11-22 | Agent Home 首屏、手机—电脑同步、Liquid-Glass AI 与 Bot 阅读卡片 |
+| `zbot-v5.1` | 2026-11-22 | **Zbot** 陶瓷极简视觉与 `scripts/ai-bridge.mjs` 本地 CLI 桥接 |
+| `zbot-v5.2` | 2026-11-22 | 12 款 Blender 512px 3D 毛绒形象、原生 Function Calling + SSE 流式、Bot OS |
+| `5.3.x – 5.4.0` | 2026-11-29 ~ 12-03 | 多订阅 OAuth、桌面端 WebView2 舞台、外部 Bot 包（`.zip/.json/.md`）一键导入 |
+| **`zbot-v5.4.2`** | **2026-12-06** | `self_message` 三层自动停止、多行光标修复、线性马达震动、安全加固与墨水屏全域黑白 |
 
-1. 用手机或电脑打开：<https://github.com/Stroymind/My-reader/actions/workflows/android.yml>
-2. 点开最近一次绿灯通过的“构建 Android 安装包”。
-3. 在页面底部的 Artifacts（构件）里下载 `zone-android`。
-4. 解压后得到 `zone.apk`。手机上如果不会自动解压，用文件管理器打开这个 zip。
-5. 点 `zone.apk` 安装。
+详细变更日志见 [CHANGELOG.md](CHANGELOG.md)。
 
-如果系统提示不能安装未知应用：
+---
 
-1. 打开系统设置，搜索“安装未知应用”或“未知来源”。
-2. 找到你用来打开安装包的应用（浏览器或文件管理器），允许它安装应用。
-3. 再点一次 `zone.apk`。
+## 在线体验与本地运行
 
-装好后，桌面上会出现“Zone”。导入的书保存在应用里，没有网络也可以接着读。
+- **GitHub Pages 在线入口**：https://stroymind.github.io/My-reader/
+- **Android CI 构件**：见仓库 Actions 中的 [构建 Android 安装包](https://github.com/Stroymind/My-reader/actions/workflows/android.yml)
 
-更新时直接安装新的 `zone.apk`，不用先卸载。这个安装包的签名密钥随仓库公开，只用于自行安装，不要拿它上架应用商店。
-
-当前工作流未配置标签推送触发器；main 构建产出 Actions 构件，不会自动发布 GitHub Release。
-
-## 导入书籍
-
-点右上角“导入”，可以一次选中多个文件。
-
-支持这些格式：
-
-- EPUB（含 EPUB2 / EPUB3、子目录、不规范网页和国标编码。有数字版权保护的书会说明无法打开）
-- PDF
-- TXT（自动识别 UTF-8 和 GBK）
-- HTML、HTM、XHTML
-- ZIP 压缩包。包里可以有很多本书，也会继续识别上面的格式
-
-同一本书再导入一次不会重复添加。
-
-## 阅读
-
-- 打开应用先看到书库。可以搜索、按最近阅读、最近导入或书名排序。右上角可以切换浅色、深色或跟随系统，这和书页里的纸张、护眼、夜间是分开的。
-- 打开一本书之后，它会记为最近阅读，回到书库时排在最前面。不用先去选排序。
-- 英文书默认中英对照：上面仍是原文，下面是这一页的中文。只翻译当前这一页，并记在本机。中文书不会翻译。排版里可以把「对照」关掉，只看原文。
-- 放大文字会按手机宽度重新换行，不会把字缩放到屏幕外面。双指张开即可放大，排版里也可以调字号。
-- 点屏幕左侧或右侧翻页，点中间打开菜单。
-- 右上角 ☆ 添加或取消当前页的书签。
-- 长按一段文字，或点右上角的笔形按钮：可以划线、批注、摘录、让 AI 解释，或复制。
-- 复制会放进系统剪贴板，同时在本机留下这条摘录。
-- 批注和摘录可以写一句笔记，也可以留空，还可以加上标签。
-- 阅读菜单里的“划线”查看这本书的划线、批注和摘录。右上角「摘录」看全部。
-- 这些内容都保存在这台设备上。
-- 删一本书：在封面上长按，确认即可。要删好几本，在书库底部的「整理」里点要删的那几本，再点「删除所选」。没点到的书不会出现删除标记。
-
-## 知识库
-
-划线、批注、摘录和复制都会进入「知识」。也可以写一条不依附于某本书的笔记，或从「写一次判断」开始一条分成问题、材料、判断的笔记。
-
-- 笔记可以改标题、正文和标签。正文里写 `[[另一条笔记的标题]]`，保存时会连到同名笔记。
-- 也可以在笔记底部直接选择另一条来建立或断开关联。
-- 「复制大纲」把当前筛选出来的笔记变成 Markdown，方便贴进写作。
-- 删掉一条来自书里的笔记时，书上对应的划线也会去掉。
-
-## 图谱
-
-「图谱」把笔记画成一张可以拖动、缩放的网。实线是你建立的关联，虚线是相同的标签。点一个节点，可以只看它周围的笔记，或回到原文。
-
-## AI
-
-「AI」里可以填写兼容 OpenAI 的接口地址、模型名和密钥。密钥只保存在这台设备上，不会写进仓库。
-
-没有密钥时，解释会给出本地抽出的要点，不会把选中的文字发出去。配好之后，可以对选中文字做解释和提问，并把结果存成笔记。
-
-## 隐私
-
-书、进度、书签、摘录和笔记只存在这台设备上。应用不会把书上传到公开网址，也不会改动网盘的分享设置，不需要 Readwise 或其他账号。AI 解释和提问仅在保存模型密钥并主动调用后向配置的接口发送文字。中英对照是独立的联网功能：启用时会将当前页英文段落发往 MyMemory 或 Google 翻译服务，不需要 AI 密钥；可在排版设置中关闭。发出去的是选中的段落；从笔记发起时，还会带上当作上下文的笔记正文；提问时再加上你写的问题。Android 版已关闭系统自动备份，避免书被系统备份带走。
-
-## 还没做
-
-完整的写作与决策工作区、流式输出、多家模型预设、更稳的概念抽取、云同步，以及笔记很多时的分层图谱，都留到后面。现在的「应用」是把笔记复制成大纲，外加一条判断模板。
-
-## 网页版和推文转文字
-
-网页版和 Android 版共用同一套阅读功能。`tweet-to-text/` 是另一个独立的小工具，不受这个 Android 应用影响，GitHub Pages 上的网页版也会继续发布。
-
-## 自己构建安装包
-
-`.github/workflows/android.yml` 会在推送到 main、打开拉取请求，以及手动运行时构建 APK，并把它传到该次运行的构件里。
-
-本机构建需要 Node.js 22、JDK 21 和 Android SDK 36：
+### 本地开发与桌面端阅读器启动
 
 ```bash
-npm ci
-npm run android:release
+npm install
+npm run sync:www
+# 启动桌面端阅读器与本地订阅桥接（默认 http://127.0.0.1:8787/?desktop=1&reader=1）
+npm run ai:bridge -- --desktop
 ```
 
-安装包在 `android/app/build/outputs/apk/release/`。签名用的是仓库里的公开钥匙，只为了让每次打出来的包都能覆盖安装。
+### 自动化验证
+
+```bash
+# 前端全流程与手势 / 墨水屏 / 自驱 E2E 测试
+npm run test:zone
+node scripts/reader-desktop-e2e.mjs
+node scripts/self-drive-test.mjs
+
+# 后端 Bot OS 与凭据保险库 Python 测试（需 Python 3.11+ 与 pytest）
+cd sichao-server
+PYTHONPATH=. pytest -q
+```
+
+---
+
+## 开源安全与隐私说明
+
+- 书库、阅读记录、划线与模型密钥仅保存于用户本地浏览器 / 设备存储，不经由第三方中转服务器；启用外部 AI 对话时仅在用户主动触发后向所配置接口发送对应上下文。
+- 桌面端本地 Bridge（`scripts/ai-bridge.mjs`）默认执行精确 Origin/Host 校验、静态资产白名单放行、一次性限时 6 位配对码兑换及出站 SSRF 防护。
+- `sichao-server` 与文档说明详见 [CHANGELOG.md](CHANGELOG.md) 与 `docs/decisions/`。
