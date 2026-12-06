@@ -4,6 +4,8 @@ import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import dns from 'node:dns/promises';
+import net from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
 
@@ -17,50 +19,93 @@ const argVal = flag => {
 };
 
 const DESKTOP = argsList.includes('--desktop') || process.env.ZBOT_DESKTOP === '1';
-const LAN = DESKTOP || argsList.includes('--lan') || process.env.HOST === '0.0.0.0' || !!argVal('--relay') || !!argVal('--email');
+const argHost = String(argVal('--host') || '').trim();
+const envHost = String(process.env.HOST || '').trim();
+const prelimHost = argHost || envHost;
+const isExplicitNonLoopback = !!prelimHost && !['127.0.0.1', 'localhost', '::1', '[::1]'].includes(prelimHost.toLowerCase());
+const LAN = DESKTOP || argsList.includes('--lan') || isExplicitNonLoopback || !!argVal('--relay') || !!argVal('--email');
 const PORT = Number(argVal('--port') || process.env.PORT || 8787);
-const HOST = String(argVal('--host') || (LAN ? '0.0.0.0' : '127.0.0.1'));
+const HOST = String(argHost || (LAN ? '0.0.0.0' : '127.0.0.1'));
+const IS_NON_LOOPBACK_HOST = !['127.0.0.1', 'localhost', '::1', '[::1]'].includes(HOST.toLowerCase());
 const IS_WIN = process.platform === 'win32';
 const WORKDIR = process.env.ZBOT_WORKSPACE || path.join(os.homedir(), 'ZbotWorkspace');
+const STATE_DIR = process.env.ZBOT_BRIDGE_STATE_DIR || path.join(os.homedir(), '.zbot-bridge');
 const TIMEOUT_MS = Number(process.env.ZBOT_BRIDGE_TIMEOUT_MS || 300000);
 const RELAY_URL = String(argVal('--relay') || process.env.ZBOT_RELAY_URL || '').replace(/\/+$/, '');
 const OWNER_EMAIL = String(argVal('--email') || process.env.ZBOT_EMAIL || '').trim().toLowerCase();
 const SERVER_NAME = String(argVal('--name') || process.env.ZBOT_SERVER_NAME || os.hostname() || 'Zbot Desktop').slice(0, 48);
 
 fs.mkdirSync(WORKDIR, { recursive: true });
+fs.mkdirSync(STATE_DIR, { recursive: true, mode: 0o700 });
 
-const IDENTITY_FILE = path.join(WORKDIR, '.server-identity.json');
-const SESSIONS_FILE = path.join(WORKDIR, '.bot-sessions.json');
+const IDENTITY_FILE = path.join(STATE_DIR, '.server-identity.json');
+const SESSIONS_FILE = path.join(STATE_DIR, '.bot-sessions.json');
+const PAIR_CODE_TTL_MS = 10 * 60 * 1000;
+
+function writePrivateJson(filePath, obj) {
+  fs.writeFileSync(filePath, JSON.stringify(obj, null, 2), { encoding: 'utf8', mode: 0o600 });
+  try { fs.chmodSync(filePath, 0o600); } catch {}
+}
 
 function loadIdentity() {
-  try {
-    const j = JSON.parse(fs.readFileSync(IDENTITY_FILE, 'utf8'));
-    if (j?.serverId && j?.serverSecret && j?.pairCode && j?.bridgeToken) return j;
-  } catch {}
+  const legacyFile = path.join(WORKDIR, '.server-identity.json');
+  for (const cand of [IDENTITY_FILE, legacyFile]) {
+    try {
+      const j = JSON.parse(fs.readFileSync(cand, 'utf8'));
+      if (j?.serverId && j?.serverSecret && j?.pairCode && j?.bridgeToken) {
+        if (!j.pairCodeExpiresAt || Date.now() > Number(j.pairCodeExpiresAt)) {
+          j.pairCode = String(crypto.randomInt(100000, 999999));
+          j.pairCodeExpiresAt = Date.now() + PAIR_CODE_TTL_MS;
+        }
+        if (cand !== IDENTITY_FILE) {
+          try { writePrivateJson(IDENTITY_FILE, j); } catch {}
+        }
+        return j;
+      }
+    } catch {}
+  }
   const next = {
     serverId: `srv_${crypto.randomBytes(6).toString('hex')}`,
     serverSecret: crypto.randomBytes(24).toString('base64url'),
     pairCode: String(crypto.randomInt(100000, 999999)),
+    pairCodeExpiresAt: Date.now() + PAIR_CODE_TTL_MS,
     bridgeToken: crypto.randomBytes(18).toString('base64url')
   };
-  try { fs.writeFileSync(IDENTITY_FILE, JSON.stringify(next, null, 2)); } catch {}
+  try { writePrivateJson(IDENTITY_FILE, next); } catch {}
   return next;
 }
 
 const IDENTITY = loadIdentity();
-const BRIDGE_TOKEN = process.env.ZBOT_BRIDGE_TOKEN || (LAN ? IDENTITY.bridgeToken : '');
+const BRIDGE_TOKEN = process.env.ZBOT_BRIDGE_TOKEN || ((LAN || IS_NON_LOOPBACK_HOST) ? IDENTITY.bridgeToken : '');
+
+function ensureFreshPairCode(forceRotate = false) {
+  if (forceRotate || !IDENTITY.pairCode || Date.now() > Number(IDENTITY.pairCodeExpiresAt || 0)) {
+    IDENTITY.pairCode = String(crypto.randomInt(100000, 999999));
+    IDENTITY.pairCodeExpiresAt = Date.now() + PAIR_CODE_TTL_MS;
+    try { writePrivateJson(IDENTITY_FILE, IDENTITY); } catch {}
+  }
+  return IDENTITY.pairCode;
+}
+
+function timingSafeStrEqual(a, b) {
+  const ba = Buffer.from(String(a || ''), 'utf8');
+  const bb = Buffer.from(String(b || ''), 'utf8');
+  if (!ba.length || ba.length !== bb.length) return false;
+  return crypto.timingSafeEqual(ba, bb);
+}
 
 function loadBotSessions() {
-  try {
-    const j = JSON.parse(fs.readFileSync(SESSIONS_FILE, 'utf8'));
-    return j && typeof j === 'object' ? j : {};
-  } catch {
-    return {};
+  for (const cand of [SESSIONS_FILE, path.join(WORKDIR, '.bot-sessions.json')]) {
+    try {
+      const j = JSON.parse(fs.readFileSync(cand, 'utf8'));
+      if (j && typeof j === 'object') return j;
+    } catch {}
   }
+  return {};
 }
 
 function saveBotSessions(map) {
-  try { fs.writeFileSync(SESSIONS_FILE, JSON.stringify(map, null, 2)); } catch {}
+  try { writePrivateJson(SESSIONS_FILE, map); } catch {}
 }
 
 const ALLOWED_ORIGINS = new Set([
@@ -68,10 +113,39 @@ const ALLOWED_ORIGINS = new Set([
   ...String(process.env.ZBOT_BRIDGE_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean)
 ]);
 
+function isValidPrivateIpv4(host) {
+  const m = String(host || '').match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!m) return false;
+  const octets = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])];
+  if (octets.some(n => !Number.isInteger(n) || n < 0 || n > 255)) return false;
+  const [a, b] = octets;
+  return a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31);
+}
+
+function isSameOriginDesktop(origin) {
+  if (!origin) return false;
+  try {
+    const u = new URL(origin);
+    const h = u.hostname.toLowerCase();
+    const effPort = u.port || (u.protocol === 'https:' ? '443' : '80');
+    return u.protocol === 'http:' && (h === '127.0.0.1' || h === 'localhost') && effPort === String(PORT);
+  } catch {
+    return false;
+  }
+}
+
 function isAllowedOrigin(origin) {
   if (!origin) return true;
   if (ALLOWED_ORIGINS.has(origin)) return true;
-  return /^https?:\/\/(localhost|127\.0\.0\.1|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)[^/]*$/i.test(origin);
+  if (isSameOriginDesktop(origin)) return true;
+  try {
+    const u = new URL(origin);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+    const h = u.hostname.toLowerCase();
+    return (LAN || IS_NON_LOOPBACK_HOST) && isValidPrivateIpv4(h);
+  } catch {
+    return false;
+  }
 }
 
 function isLoopbackRemote(addr = '') {
@@ -79,12 +153,37 @@ function isLoopbackRemote(addr = '') {
 }
 
 function isAllowedHost(hostHeader) {
-  if (LAN) return true;
-  return /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(String(hostHeader || ''));
+  const raw = String(hostHeader || '').trim();
+  const m = raw.match(/^(\[::1\]|[^:\s]+)(?::\d+)?$/);
+  if (!m) return false;
+  const h = m[1].toLowerCase();
+  if (h === 'localhost' || h === '127.0.0.1' || h === '[::1]') return true;
+  return (LAN || IS_NON_LOOPBACK_HOST) && isValidPrivateIpv4(h);
 }
 
 function corsHeaders(origin) {
   return origin && isAllowedOrigin(origin) ? { 'Access-Control-Allow-Origin': origin, Vary: 'Origin' } : {};
+}
+
+function resolveWindowsCmdShim(binPath) {
+  if (!IS_WIN || !/\.(cmd|bat)$/i.test(binPath)) return '';
+  try {
+    const body = fs.readFileSync(binPath, 'utf8');
+    const m = body.match(/["']?(?:%~?dp0[\\/]|%dp0%[\\/])([^"'\r\n]+?\.(?:c|m)?js)["']?/i);
+    if (!m) return '';
+    const entry = path.resolve(path.dirname(binPath), m[1]);
+    if (fs.existsSync(entry) && fs.statSync(entry).isFile()) return entry;
+  } catch {}
+  return '';
+}
+
+function resolveSafeSpawnSpec(binPath, args) {
+  if (IS_WIN && /\.(cmd|bat)$/i.test(binPath)) {
+    const scriptEntry = resolveWindowsCmdShim(binPath);
+    if (!scriptEntry) return null;
+    return { cmd: process.execPath, args: [scriptEntry, ...args] };
+  }
+  return { cmd: binPath, args };
 }
 
 function resolveCliPath(cmd) {
@@ -175,11 +274,14 @@ function inspectClaudeSubscription(force = false) {
     let loggedIn = false;
     let plan = '';
     try {
-      const r = spawnSync(bin, ['auth', 'status'], { encoding: 'utf8', timeout: 5000, shell: bin.endsWith('.cmd'), windowsHide: true });
-      if (r.status === 0 && r.stdout) {
-        const d = JSON.parse(r.stdout);
-        loggedIn = !!d.loggedIn;
-        plan = d.subscriptionType ? String(d.subscriptionType).toUpperCase() : 'Subscription';
+      const spec = resolveSafeSpawnSpec(bin, ['auth', 'status']);
+      if (spec) {
+        const r = spawnSync(spec.cmd, spec.args, { encoding: 'utf8', timeout: 5000, shell: false, windowsHide: true });
+        if (r.status === 0 && r.stdout) {
+          const d = JSON.parse(r.stdout);
+          loggedIn = !!d.loggedIn;
+          plan = d.subscriptionType ? String(d.subscriptionType).toUpperCase() : 'Subscription';
+        }
       }
     } catch {}
     cachedClaudeAuth = { at: now, loggedIn, plan };
@@ -303,8 +405,12 @@ function parseCodexJsonl(stdoutText) {
 
 function runCli(binPath, args, stdinText, { cwd = WORKDIR } = {}) {
   return new Promise((resolve, reject) => {
-    const useShell = IS_WIN && /\.(cmd|bat)$/i.test(binPath);
-    const child = spawn(binPath, args, { cwd, shell: useShell, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    const spec = resolveSafeSpawnSpec(binPath, args);
+    if (!spec) {
+      reject(new Error(`Refusing unsafe shell invocation for ${path.basename(binPath)}; install native executable or npm JS CLI.`));
+      return;
+    }
+    const child = spawn(spec.cmd, spec.args, { cwd, shell: false, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     let out = '';
     let err = '';
     const timer = setTimeout(() => {
@@ -501,14 +607,18 @@ function triggerSubscriptionLogin(provider) {
   if (provider === 'chatgpt') {
     const bin = resolveCliPath('codex');
     if (!bin) return { ok: false, error: '未检测到本机 Codex 组件，请先安装 OpenAI Codex 应用或 CLI。' };
-    const child = spawn(bin, ['login'], { detached: true, stdio: 'ignore', shell: IS_WIN && bin.endsWith('.cmd'), windowsHide: false });
+    const spec = resolveSafeSpawnSpec(bin, ['login']);
+    if (!spec) return { ok: false, error: '无法以安全模式启动 Codex 登录。' };
+    const child = spawn(spec.cmd, spec.args, { detached: true, stdio: 'ignore', shell: false, windowsHide: false });
     child.unref();
     return { ok: true, launched: true, provider: 'chatgpt' };
   }
   if (provider === 'claude') {
     const bin = resolveCliPath('claude');
     if (!bin) return { ok: false, error: '未检测到本机 Claude 组件，请先安装 Claude CLI。' };
-    const child = spawn(bin, ['auth', 'login'], { detached: true, stdio: 'ignore', shell: IS_WIN && bin.endsWith('.cmd'), windowsHide: false });
+    const spec = resolveSafeSpawnSpec(bin, ['auth', 'login']);
+    if (!spec) return { ok: false, error: '无法以安全模式启动 Claude 登录。' };
+    const child = spawn(spec.cmd, spec.args, { detached: true, stdio: 'ignore', shell: false, windowsHide: false });
     child.unref();
     cachedClaudeAuth.at = 0;
     return { ok: true, launched: true, provider: 'claude' };
@@ -517,12 +627,14 @@ function triggerSubscriptionLogin(provider) {
     const bin = resolveCliPath('gemini');
     if (!bin) {
       if (IS_WIN) {
-        const child = spawn('cmd.exe', ['/c', 'start', '', 'https://geminicli.com'], { detached: true, stdio: 'ignore', windowsHide: true });
+        const child = spawn('cmd.exe', ['/c', 'start', '', 'https://geminicli.com'], { detached: true, stdio: 'ignore', shell: false, windowsHide: true });
         child.unref();
       }
       return { ok: false, error: '本机尚未安装 Gemini CLI，已为你打开安装说明页；安装登录 Google 账号后点刷新即可自动识别。' };
     }
-    const child = spawn(bin, [], { detached: true, stdio: 'ignore', shell: IS_WIN && bin.endsWith('.cmd'), windowsHide: false });
+    const spec = resolveSafeSpawnSpec(bin, []);
+    if (!spec) return { ok: false, error: '无法以安全模式启动 Gemini 登录。' };
+    const child = spawn(spec.cmd, spec.args, { detached: true, stdio: 'ignore', shell: false, windowsHide: false });
     child.unref();
     return { ok: true, launched: true, provider: 'gemini' };
   }
@@ -530,12 +642,14 @@ function triggerSubscriptionLogin(provider) {
     const bin = resolveCliPath('copilot');
     if (!bin) {
       if (IS_WIN) {
-        const child = spawn('cmd.exe', ['/c', 'start', '', 'https://github.com/features/copilot/cli'], { detached: true, stdio: 'ignore', windowsHide: true });
+        const child = spawn('cmd.exe', ['/c', 'start', '', 'https://github.com/features/copilot/cli'], { detached: true, stdio: 'ignore', shell: false, windowsHide: true });
         child.unref();
       }
       return { ok: false, error: '本机尚未安装 GitHub Copilot CLI，已为你打开官方页面；安装并登录后点刷新即可自动识别。' };
     }
-    const child = spawn(bin, ['login'], { detached: true, stdio: 'ignore', shell: IS_WIN && bin.endsWith('.cmd'), windowsHide: false });
+    const spec = resolveSafeSpawnSpec(bin, ['login']);
+    if (!spec) return { ok: false, error: '无法以安全模式启动 Copilot 登录。' };
+    const child = spawn(spec.cmd, spec.args, { detached: true, stdio: 'ignore', shell: false, windowsHide: false });
     child.unref();
     return { ok: true, launched: true, provider: 'copilot' };
   }
@@ -609,6 +723,140 @@ function runCliAsync(bin, args, { timeout = 30000, env = process.env } = {}) {
   });
 }
 
+const WEB_ALLOWED_FILES = new Set([
+  'index.html', 'app.css', 'desktop.css', 'app.js', 'desktop.js', 'i18n.js', 'db.js', 'engines.js', 'formats.js',
+  'book-finder.js', 'phone-use.js', 'task-engine.js', 'runtime-client.js', 'device-runtime.js', 'accounts.js',
+  'ai-accounts-ui.js', 'app-config.js', 'agent-surface.js', 'agent-runtime.js', 'agent-harness.js', 'self-drive.js',
+  'bots.js', 'bot-importer.js', 'connectors.js', 'memory.js', 'sync.js', 'importer.js', 'settings.js', 'bilingual.js',
+  'epub-repair.js', 'knowledge.js', 'ai.js', 'workspace.js', 'stacks.js', 'cosmos.js', 'command.js', 'sw.js',
+  'manifest.webmanifest'
+]);
+const WEB_ALLOWED_DIRS = ['fonts/', 'icons/', 'vendor/'];
+const WEB_REAL_ROOT = fs.realpathSync(WEB_ROOT);
+
+function isStaticAssetAllowed(urlPath) {
+  const rel = ((urlPath === '/' || urlPath === '/auth/callback' || urlPath === '/oauth/callback') ? 'index.html' : urlPath.replace(/^\/+/, ''));
+  if (!rel || rel.includes('..') || rel.includes('\\') || rel.startsWith('.')) return '';
+  if (rel.split('/').some(seg => !seg || seg.startsWith('.'))) return '';
+  if (WEB_ALLOWED_FILES.has(rel)) return rel;
+  if (WEB_ALLOWED_DIRS.some(dir => rel.startsWith(dir))) return rel;
+  return '';
+}
+
+function readRequestBody(req, maxBytes = 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    let settled = false;
+    req.on('data', chunk => {
+      if (settled) return;
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      total += buf.length;
+      if (total > maxBytes) {
+        settled = true;
+        reject(Object.assign(new Error('Request body too large'), { status: 413 }));
+        return;
+      }
+      chunks.push(buf);
+    });
+    req.on('end', () => {
+      if (settled) return;
+      settled = true;
+      resolve(Buffer.concat(chunks).toString('utf8'));
+    });
+    req.on('error', err => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    });
+  });
+}
+
+function isPrivateIpv4Ints(a, b) {
+  return a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b <= 127)
+    || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31)
+    || (a === 192 && b === 168) || a >= 224;
+}
+
+function isPrivateIp(rawIp) {
+  let ip = String(rawIp || '').trim().toLowerCase();
+  if (!ip) return true;
+  const pct = ip.indexOf('%');
+  if (pct >= 0) ip = ip.slice(0, pct);
+  if (ip.startsWith('::ffff:')) {
+    const mapped = ip.slice(7);
+    if (net.isIPv4(mapped)) ip = mapped;
+    else {
+      const hm = mapped.match(/^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+      if (hm) {
+        const hi = parseInt(hm[1], 16);
+        const lo = parseInt(hm[2], 16);
+        return isPrivateIpv4Ints((hi >> 8) & 0xff, hi & 0xff) || ((hi === 0 || hi === 0xffff) && isPrivateIpv4Ints((lo >> 8) & 0xff, lo & 0xff));
+      }
+    }
+  }
+  if (net.isIPv4(ip)) {
+    const [a, b] = ip.split('.').map(Number);
+    return isPrivateIpv4Ints(a, b);
+  }
+  if (net.isIPv6(ip)) {
+    if (ip === '::' || ip === '::1') return true;
+    const first = parseInt((ip.split(':')[0] || '0'), 16);
+    if ((first & 0xfe00) === 0xfc00) return true; // fc00::/7 ULA
+    if ((first & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+    if ((first & 0xff00) === 0xff00) return true; // ff00::/8 multicast
+    return false;
+  }
+  return true;
+}
+
+async function assertPublicHttpUrl(rawUrl) {
+  let parsed;
+  try {
+    parsed = new URL(String(rawUrl || '').trim());
+  } catch {
+    throw Object.assign(new Error('Invalid URL'), { status: 400 });
+  }
+  if (!['http:', 'https:'].includes(parsed.protocol)) {
+    throw Object.assign(new Error('Unsupported protocol'), { status: 400 });
+  }
+  const h = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  if (!h || h === 'localhost' || h === '0.0.0.0' || h.endsWith('.local') || h.endsWith('.internal')) {
+    throw Object.assign(new Error('Private network hosts are blocked'), { status: 403 });
+  }
+  if (net.isIP(h)) {
+    if (isPrivateIp(h)) throw Object.assign(new Error('Private network hosts are blocked'), { status: 403 });
+    return parsed;
+  }
+  let records;
+  try {
+    records = await dns.lookup(h, { all: true });
+  } catch {
+    throw Object.assign(new Error('Host DNS lookup failed'), { status: 502 });
+  }
+  if (!records?.length || records.some(r => isPrivateIp(r.address))) {
+    throw Object.assign(new Error('Private network hosts are blocked'), { status: 403 });
+  }
+  return parsed;
+}
+
+const pairFailuresByIp = new Map();
+function isPairRateLimited(ipKey) {
+  const rec = pairFailuresByIp.get(ipKey);
+  if (!rec) return false;
+  if (Date.now() > rec.resetAt) { pairFailuresByIp.delete(ipKey); return false; }
+  return rec.count >= 5;
+}
+function recordPairFailure(ipKey) {
+  const now = Date.now();
+  const rec = pairFailuresByIp.get(ipKey);
+  if (!rec || now > rec.resetAt) {
+    pairFailuresByIp.set(ipKey, { count: 1, resetAt: now + 5 * 60 * 1000 });
+  } else {
+    rec.count += 1;
+  }
+}
+
 function sendJson(res, status, obj, origin = '') {
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
@@ -635,15 +883,54 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  const urlPath = decodeURIComponent((req.url || '/').split('?')[0]);
+  let urlPath = '/';
+  try {
+    urlPath = decodeURIComponent((req.url || '/').split('?')[0]);
+  } catch {
+    sendJson(res, 400, { error: { message: 'Malformed request URI' } }, origin);
+    return;
+  }
   const isApiRoute = urlPath.startsWith('/v1/') || urlPath === '/health' || urlPath === '/chat/completions';
-  const localLoopback = isLoopbackRemote(req.socket?.remoteAddress || '');
+  const remoteIp = String(req.socket?.remoteAddress || '');
+  const localLoopback = isLoopbackRemote(remoteIp);
+  const fetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+  const isTrustedSameOriginDesktop = localLoopback && (!origin || isSameOriginDesktop(origin)) && fetchSite !== 'cross-site';
 
-  if (isApiRoute && BRIDGE_TOKEN && !localLoopback) {
+  if (req.method === 'POST' && urlPath === '/v1/pair/exchange') {
+    if (isPairRateLimited(remoteIp)) {
+      sendJson(res, 429, { ok: false, error: 'Too many pairing attempts. Try again later.' }, origin);
+      return;
+    }
+    let body = {};
+    try {
+      const raw = await readRequestBody(req, 32 * 1024);
+      body = raw ? JSON.parse(raw) : {};
+    } catch (err) {
+      sendJson(res, err?.status || 400, { ok: false, error: err?.message || 'Invalid JSON body' }, origin);
+      return;
+    }
+    const candidate = String(body.pairCode || body.code || '').replace(/\s+/g, '');
+    const activeCode = ensureFreshPairCode(false);
+    if (!candidate || Date.now() > Number(IDENTITY.pairCodeExpiresAt || 0) || !timingSafeStrEqual(candidate, activeCode)) {
+      recordPairFailure(remoteIp);
+      sendJson(res, 401, { ok: false, error: 'Invalid or expired pairing code' }, origin);
+      return;
+    }
+    pairFailuresByIp.delete(remoteIp);
+    ensureFreshPairCode(true); // Single-use rotation after successful exchange
+    sendJson(res, 200, {
+      ok: true,
+      token: BRIDGE_TOKEN || IDENTITY.bridgeToken,
+      serverName: SERVER_NAME,
+      serverId: IDENTITY.serverId
+    }, origin);
+    return;
+  }
+
+  if (isApiRoute && BRIDGE_TOKEN && !isTrustedSameOriginDesktop) {
     const auth = String(req.headers.authorization || '');
     const given = auth.toLowerCase().startsWith('bearer ') ? auth.slice(7).trim() : '';
-    const okToken = (given === BRIDGE_TOKEN) || (given === IDENTITY.pairCode);
-    if (!okToken) {
+    if (!timingSafeStrEqual(given, BRIDGE_TOKEN)) {
       sendJson(res, 401, { error: { message: 'Server pairing token required' } }, origin);
       return;
     }
@@ -651,18 +938,11 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method === 'GET' && urlPath === '/v1/subscriptions') {
     const subs = inspectAllSubscriptions(req.url?.includes('refresh=1'));
-    const ips = lanIps();
-    const lanTokens = ips.map(ip => ({
-      ip,
-      code: `zbot1.${Buffer.from(JSON.stringify({ h: `${ip}:${PORT}`, t: BRIDGE_TOKEN || IDENTITY.pairCode })).toString('base64url')}`
-    }));
-    sendJson(res, 200, {
+    const payload = {
       ok: true,
       serverName: SERVER_NAME,
       serverId: IDENTITY.serverId,
-      pairCode: IDENTITY.pairCode,
       port: PORT,
-      lan: lanTokens,
       providers: subs.map(p => ({
         id: p.id,
         name: p.name,
@@ -673,7 +953,15 @@ const server = http.createServer(async (req, res) => {
         models: p.models
       })),
       totalModels: subs.reduce((n, p) => n + p.models.length, 0)
-    }, origin);
+    };
+    if (isTrustedSameOriginDesktop) {
+      payload.pairCode = ensureFreshPairCode(false);
+      payload.lan = lanIps().map(ip => ({
+        ip,
+        code: `zbot1.${Buffer.from(JSON.stringify({ h: `${ip}:${PORT}`, t: BRIDGE_TOKEN || IDENTITY.bridgeToken })).toString('base64url')}`
+      }));
+    }
+    sendJson(res, 200, payload, origin);
     return;
   }
 
@@ -682,10 +970,14 @@ const server = http.createServer(async (req, res) => {
       sendJson(res, 403, { ok: false, error: 'Subscription sign-in must be triggered on the desktop machine.' }, origin);
       return;
     }
-    let raw = '';
-    for await (const chunk of req) raw += chunk.toString('utf8');
     let body = {};
-    try { body = raw ? JSON.parse(raw) : {}; } catch {}
+    try {
+      const raw = await readRequestBody(req, 64 * 1024);
+      body = raw ? JSON.parse(raw) : {};
+    } catch (err) {
+      sendJson(res, err?.status || 400, { ok: false, error: err?.message || 'Invalid JSON body' }, origin);
+      return;
+    }
     const out = triggerSubscriptionLogin(String(body.provider || '').toLowerCase());
     sendJson(res, out.ok ? 200 : 400, out, origin);
     return;
@@ -739,10 +1031,14 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'POST' && urlPath === '/v1/zlib/download') {
     const bin = resolveCliPath('zlib');
     if (!bin) { sendJson(res, 404, { ok: false, error: 'Z-Library CLI (zlib) not installed on this computer.' }, origin); return; }
-    let raw = '';
-    for await (const chunk of req) raw += chunk.toString('utf8');
     let body = {};
-    try { body = raw ? JSON.parse(raw) : {}; } catch {}
+    try {
+      const raw = await readRequestBody(req, 64 * 1024);
+      body = raw ? JSON.parse(raw) : {};
+    } catch (err) {
+      sendJson(res, err?.status || 400, { ok: false, error: err?.message || 'Invalid JSON body' }, origin);
+      return;
+    }
     const bookId = String(body.id || '').trim();
     if (!bookId || !/^[A-Za-z0-9:_-]{2,80}$/.test(bookId)) {
       sendJson(res, 400, { ok: false, error: 'Invalid Z-Library book ID' }, origin);
@@ -751,6 +1047,7 @@ const server = http.createServer(async (req, res) => {
     const dlDir = path.join(WORKDIR, '.zlib-dl', `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
     fs.mkdirSync(dlDir, { recursive: true });
     try {
+      const realDlDir = fs.realpathSync(dlDir);
       const r = await runCliAsync(bin, ['download', bookId, '-d', dlDir, '--json'], { timeout: 90000, env: resolveZlibEnv() });
       if (r.status !== 0) {
         sendJson(res, 502, { ok: false, error: (r.stderr || r.stdout || 'zlib download failed').trim().slice(0, 260) }, origin);
@@ -761,16 +1058,37 @@ const server = http.createServer(async (req, res) => {
         const meta = JSON.parse(r.stdout || '{}');
         filePath = meta?.path || meta?.file || meta?.saved_to || '';
       } catch {}
-      if (!filePath || !fs.existsSync(filePath)) {
+      const pickSafeInDlDir = cand => {
+        if (!cand) return '';
+        try {
+          const lst = fs.lstatSync(cand);
+          if (lst.isSymbolicLink() || !lst.isFile()) return '';
+          const real = fs.realpathSync(cand);
+          if (!real.startsWith(realDlDir + path.sep)) return '';
+          return real;
+        } catch {
+          return '';
+        }
+      };
+      let safePath = pickSafeInDlDir(filePath);
+      if (!safePath) {
         const files = fs.readdirSync(dlDir).filter(f => !f.startsWith('.'));
-        if (files.length) filePath = path.join(dlDir, files[0]);
+        for (const f of files) {
+          safePath = pickSafeInDlDir(path.join(dlDir, f));
+          if (safePath) break;
+        }
       }
-      if (!filePath || !fs.existsSync(filePath)) {
-        sendJson(res, 502, { ok: false, error: 'Downloaded file not found' }, origin);
+      if (!safePath) {
+        sendJson(res, 502, { ok: false, error: 'Downloaded file not found inside download sandbox' }, origin);
         return;
       }
-      const data = fs.readFileSync(filePath);
-      const fname = path.basename(filePath);
+      const st = fs.statSync(safePath);
+      if (st.size > 200 * 1024 * 1024) {
+        sendJson(res, 413, { ok: false, error: 'Downloaded book exceeds 200 MB size cap' }, origin);
+        return;
+      }
+      const data = fs.readFileSync(safePath);
+      const fname = path.basename(safePath);
       res.writeHead(200, {
         'Content-Type': 'application/octet-stream',
         'Content-Length': String(data.length),
@@ -786,40 +1104,75 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (req.method === 'POST' && urlPath === '/v1/fetch-url') {
-    let raw = '';
-    for await (const chunk of req) raw += chunk.toString('utf8');
     let body = {};
-    try { body = raw ? JSON.parse(raw) : {}; } catch {}
-    const targetUrl = String(body.url || '').trim();
-    let parsedUrl;
-    try { parsedUrl = new URL(targetUrl); } catch { sendJson(res, 400, { ok: false, error: 'Invalid URL' }, origin); return; }
-    if (!['http:', 'https:'].includes(parsedUrl.protocol)) { sendJson(res, 400, { ok: false, error: 'Unsupported protocol' }, origin); return; }
-    const h = parsedUrl.hostname.toLowerCase();
-    if (h === 'localhost' || h === '0.0.0.0' || h.endsWith('.local') || /^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h)) {
-      sendJson(res, 403, { ok: false, error: 'Private network hosts are blocked' }, origin);
+    try {
+      const raw = await readRequestBody(req, 64 * 1024);
+      body = raw ? JSON.parse(raw) : {};
+    } catch (err) {
+      sendJson(res, err?.status || 400, { ok: false, error: err?.message || 'Invalid JSON body' }, origin);
       return;
     }
+    let currentUrl = String(body.url || '').trim();
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 18000);
     try {
-      const ctrl = new AbortController();
-      const t = setTimeout(() => ctrl.abort(), 18000);
-      const r = await fetch(targetUrl, {
-        signal: ctrl.signal,
-        headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36', Accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8' }
-      }).finally(() => clearTimeout(t));
-      const html = await r.text();
-      sendJson(res, r.ok ? 200 : r.status, { ok: r.ok, status: r.status, url: targetUrl, html: html.slice(0, 1200000) }, origin);
+      let resp = null;
+      for (let hop = 0; hop <= 3; hop++) {
+        await assertPublicHttpUrl(currentUrl);
+        resp = await fetch(currentUrl, {
+          signal: ctrl.signal,
+          redirect: 'manual',
+          headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36', Accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8' }
+        });
+        if (resp.status >= 300 && resp.status < 400) {
+          const loc = resp.headers.get('location');
+          if (!loc) break;
+          if (hop === 3) throw Object.assign(new Error('Too many redirects'), { status: 502 });
+          try { await resp.body?.cancel(); } catch {}
+          currentUrl = new URL(loc, currentUrl).toString();
+          continue;
+        }
+        break;
+      }
+      const chunks = [];
+      let totalBytes = 0;
+      const maxRespBytes = 1200000;
+      if (resp?.body) {
+        const reader = resp.body.getReader();
+        while (totalBytes < maxRespBytes) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value?.length) {
+            const take = Math.min(value.length, maxRespBytes - totalBytes);
+            chunks.push(Buffer.from(value.subarray(0, take)));
+            totalBytes += take;
+            if (take < value.length) {
+              try { await reader.cancel(); } catch {}
+              break;
+            }
+          }
+        }
+      }
+      const html = Buffer.concat(chunks).toString('utf8');
+      sendJson(res, resp.ok ? 200 : resp.status, { ok: resp.ok, status: resp.status, url: currentUrl, html }, origin);
     } catch (err) {
-      sendJson(res, 502, { ok: false, error: String(err?.message || 'Fetch failed') }, origin);
+      sendJson(res, err?.status || 502, { ok: false, error: String(err?.message || 'Fetch failed') }, origin);
+    } finally {
+      clearTimeout(t);
     }
     return;
   }
 
   if (req.method === 'POST' && urlPath === '/v1/export/obsidian') {
     if (!localLoopback) { sendJson(res, 403, { ok: false, error: 'Vault export must be initiated locally.' }, origin); return; }
-    let raw = '';
-    for await (const chunk of req) raw += chunk.toString('utf8');
     let body = {};
-    try { body = raw ? JSON.parse(raw) : {}; } catch {}
+    try {
+      const raw = await readRequestBody(req, 16 * 1024 * 1024);
+      body = raw ? JSON.parse(raw) : {};
+    } catch (err) {
+      sendJson(res, err?.status || 400, { ok: false, error: err?.message || 'Invalid JSON body' }, origin);
+      return;
+    }
     const files = Array.isArray(body.files) ? body.files : [];
     const vaultDir = path.join(WORKDIR, 'ObsidianVault');
     fs.mkdirSync(vaultDir, { recursive: true });
@@ -835,10 +1188,14 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (req.method === 'POST' && (urlPath === '/v1/chat/completions' || urlPath === '/chat/completions')) {
-    let raw = '';
-    for await (const chunk of req) raw += chunk.toString('utf8');
     let body = {};
-    try { body = raw ? JSON.parse(raw) : {}; } catch { sendJson(res, 400, { error: { message: 'Invalid JSON body' } }, origin); return; }
+    try {
+      const raw = await readRequestBody(req, 16 * 1024 * 1024);
+      body = raw ? JSON.parse(raw) : {};
+    } catch (err) {
+      sendJson(res, err?.status || 400, { error: { message: err?.message || 'Invalid JSON body' } }, origin);
+      return;
+    }
     const model = String(body.model || '');
     const messages = Array.isArray(body.messages) ? body.messages : [];
     const userTag = String(body.user || '').match(/^zbot:([^:]+)(?::(.*))?$/);
@@ -866,16 +1223,21 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (DESKTOP && req.method === 'GET' && !isApiRoute) {
-    const cleanRel = (urlPath === '/' || urlPath === '/auth/callback' || urlPath === '/oauth/callback') ? '/index.html' : urlPath;
-    const filePath = path.resolve(WEB_ROOT, '.' + cleanRel);
-    if (filePath.startsWith(WEB_ROOT + path.sep) && fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
-      const ext = path.extname(filePath).toLowerCase();
-      res.writeHead(200, {
-        'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
-        'Cache-Control': 'no-cache'
-      });
-      fs.createReadStream(filePath).on('error', () => res.destroy()).pipe(res);
-      return;
+    const allowedRel = isStaticAssetAllowed(urlPath);
+    if (allowedRel) {
+      const candidate = path.resolve(WEB_ROOT, allowedRel);
+      try {
+        const real = fs.realpathSync(candidate);
+        if (real.startsWith(WEB_REAL_ROOT + path.sep) && fs.statSync(real).isFile()) {
+          const ext = path.extname(real).toLowerCase();
+          res.writeHead(200, {
+            'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+            'Cache-Control': 'no-cache'
+          });
+          fs.createReadStream(real).on('error', () => res.destroy()).pipe(res);
+          return;
+        }
+      } catch {}
     }
   }
 
@@ -884,6 +1246,17 @@ const server = http.createServer(async (req, res) => {
 
 async function startCloudRelayLoop() {
   if (!RELAY_URL) return;
+  try {
+    const relayParsed = new URL(RELAY_URL);
+    const localRelay = relayParsed.hostname === 'localhost' || relayParsed.hostname === '127.0.0.1';
+    if (relayParsed.protocol !== 'https:' && !(localRelay && relayParsed.protocol === 'http:')) {
+      console.warn('Refusing insecure non-HTTPS cloud relay URL.');
+      return;
+    }
+  } catch {
+    console.warn('Invalid cloud relay URL.');
+    return;
+  }
   const primaryLan = lanIps()[0];
   const lanUrl = primaryLan ? `http://${primaryLan}:${PORT}/v1` : '';
   const registerOnce = async () => {
@@ -967,12 +1340,17 @@ server.listen(PORT, HOST, () => {
   console.log(`\nZbot Companion Server (${SERVER_NAME}) on http://${HOST === '0.0.0.0' ? '127.0.0.1' : HOST}:${PORT}/v1`);
   console.log(`Workspace: ${WORKDIR}`);
   console.log(models.length ? `Models: ${models.map(m => m.id).join(', ')}` : 'No signed-in CLI found.');
-  console.log(`6-Digit Pairing Code: ${IDENTITY.pairCode.slice(0, 3)} ${IDENTITY.pairCode.slice(3)}`);
-  if (LAN) {
-    for (const ip of lanIps()) {
-      const code = Buffer.from(JSON.stringify({ h: `${ip}:${PORT}`, t: BRIDGE_TOKEN })).toString('base64url');
-      console.log(`  LAN (${ip}): zbot1.${code}`);
+  if (process.env.ZBOT_PRINT_PAIR_TOKEN === '1') {
+    const code = ensureFreshPairCode(false);
+    console.log(`6-Digit Pairing Code: ${code.slice(0, 3)} ${code.slice(3)}`);
+    if (LAN) {
+      for (const ip of lanIps()) {
+        const lanPayload = Buffer.from(JSON.stringify({ h: `${ip}:${PORT}`, t: BRIDGE_TOKEN })).toString('base64url');
+        console.log(`  LAN (${ip}): zbot1.${lanPayload}`);
+      }
     }
+  } else {
+    console.log('Pairing code & LAN connection link are available inside the Desktop UI.');
   }
   console.log('');
   startCloudRelayLoop();

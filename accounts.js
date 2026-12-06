@@ -1002,12 +1002,16 @@ export async function connectDesktop(pairingCode = '') {
         return connectCompanionServer(r.data.server, relay);
       }
     }
+    const ex = await nativePostJson('http://127.0.0.1:8787/v1/pair/exchange', {}, { pairCode: pair.code }, 8000).catch(() => null);
+    if (!ex?.ok || !ex.data?.ok || !ex.data?.token) {
+      throw new Error('未找到该 6 位配对码对应的在线电脑端服务，请确认电脑已启动 npm run ai:bridge。');
+    }
     const localAcc = upsert({
-      id: `desktop-${pair.code}`,
+      id: `desktop-${ex.data.serverId || pair.code}`,
       provider: 'desktop',
-      label: 'Zbot Server',
+      label: String(ex.data.serverName || 'Zbot Server'),
       baseUrl: 'http://127.0.0.1:8787/v1',
-      accessToken: pair.code,
+      accessToken: String(ex.data.token),
       connectedAt: Date.now(),
       status: 'checking'
     });

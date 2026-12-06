@@ -24,6 +24,7 @@ import time
 import uuid
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 HANDLE_RE = re.compile(r"cred:([a-zA-Z0-9_.\-]{1,64})")
 
@@ -144,15 +145,21 @@ class ScopedCredentialVault:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.redactor = redactor or SecretRedactor()
         key_file = self.db_path.with_suffix(".vault.key")
-        if key_file.exists():
-            master_key = key_file.read_bytes()
-        else:
-            master_key = os.urandom(32)
-            key_file.write_bytes(master_key)
+        try:
+            fd = os.open(str(key_file), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            try:
+                master_key = os.urandom(32)
+                os.write(fd, master_key)
+            finally:
+                os.close(fd)
             try:
                 os.chmod(key_file, 0o600)
             except OSError:
                 pass
+        except FileExistsError:
+            master_key = key_file.read_bytes()
+        if len(master_key) != 32:
+            raise ValueError("invalid_vault_master_key")
         self._cipher = _StreamCipher(master_key)
         self._lock = threading.Lock()
         self._init_db()
@@ -300,6 +307,44 @@ class ScopedCredentialVault:
             con.commit()
             return cur.rowcount > 0
 
+    @staticmethod
+    def _site_matches(allowed_site: str, target_site: str) -> bool:
+        allowed = str(allowed_site or "").strip().lower()
+        if not allowed:
+            return True
+        raw_target = str(target_site or "").strip()
+        if not raw_target:
+            return False
+        t_norm = raw_target if "://" in raw_target else f"https://{raw_target}"
+        tp = urlparse(t_norm)
+        t_scheme = (tp.scheme or "").lower()
+        t_host = (tp.hostname or "").lower()
+        if not t_host or t_scheme not in ("http", "https"):
+            return False
+        try:
+            t_port = tp.port or (443 if t_scheme == "https" else 80)
+        except ValueError:
+            return False
+        if "://" in allowed:
+            ap = urlparse(allowed)
+            a_scheme = (ap.scheme or "").lower()
+            a_host = (ap.hostname or "").lower()
+            try:
+                a_port = ap.port or (443 if a_scheme == "https" else 80)
+            except ValueError:
+                return False
+            return bool(a_host) and (a_scheme, a_host, a_port) == (t_scheme, t_host, t_port)
+        ap = urlparse(f"https://{allowed}")
+        a_host = (ap.hostname or "").lower()
+        if not a_host or t_host != a_host:
+            return False
+        try:
+            if ap.port is not None and t_port != ap.port:
+                return False
+        except ValueError:
+            return False
+        return True
+
     def resolve_handle(
         self,
         handle_or_name: str,
@@ -326,7 +371,7 @@ class ScopedCredentialVault:
             if "*" not in scopes and scope not in scopes:
                 raise PermissionError(f"credential_scope_denied:{name}:{scope}")
             allowed_site = str(row["site"] or "").strip().lower()
-            if allowed_site and site and allowed_site not in site.lower():
+            if allowed_site and not self._site_matches(allowed_site, site):
                 raise PermissionError(f"credential_site_mismatch:{name}:{site}")
             con.execute("UPDATE scoped_credentials SET last_used_at = ? WHERE name = ?", (time.time(), name))
             con.commit()

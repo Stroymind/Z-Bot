@@ -118,7 +118,7 @@ html.left-hand .rbar.top{flex-direction:row-reverse}
 
 html.mode-eink #reader,
 html.mode-eink.in-bot-reader #library,
-html.mode-eink.legacy-reader-home #library{--app-bg:#fff;--app-fg:#000;--app-muted:#444;--app-card:#fff;--app-elev:#fff;--app-line:#1a1a1a;--app-accent:#000;--app-fill:#f0f0f0;--app-shadow:none;--glass:#fff;--glass-strong:#fff;--deck-1:#f5f5f5;--deck-2:#ebebeb;--bg:#fff;--fg:#000;--muted:#444;--card:#fff;--bar:#fff;--line:#1a1a1a;--soft:#efefef;--accent:#000;color-scheme:light;background:#fff;color:#000;filter:grayscale(100%) contrast(1.06)}
+html.mode-eink.legacy-reader-home #library,html.mode-eink.zbot-desktop-reader #library{--app-bg:#fff;--app-fg:#000;--app-muted:#444;--app-card:#fff;--app-elev:#fff;--app-line:#1a1a1a;--app-accent:#000;--app-fill:#f0f0f0;--app-shadow:none;--glass:#fff;--glass-strong:#fff;--deck-1:#f5f5f5;--deck-2:#ebebeb;--bg:#fff;--fg:#000;--muted:#444;--card:#fff;--bar:#fff;--line:#1a1a1a;--soft:#efefef;--accent:#000;color-scheme:light;background:#fff;color:#000;filter:grayscale(100%) contrast(1.06)}
 html.mode-eink #reader *,html.mode-eink #reader *::before,html.mode-eink #reader *::after,
 html.mode-eink.in-bot-reader #library *,html.mode-eink.in-bot-reader #library *::before,html.mode-eink.in-bot-reader #library *::after,
 html.mode-eink.legacy-reader-home #library *,html.mode-eink.legacy-reader-home #library *::before,html.mode-eink.legacy-reader-home #library *::after{animation:none!important;transition:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;text-shadow:none!important}
@@ -126,7 +126,16 @@ html.mode-eink.in-bot-reader .stack-card,html.mode-eink.in-bot-reader .note-card
 html.mode-eink.legacy-reader-home .stack-card,html.mode-eink.legacy-reader-home .note-card,html.mode-eink.legacy-reader-home .intent-sheet,html.mode-eink.legacy-reader-home .peek-card,
 html.mode-eink #reader .selectbar,html.mode-eink #reader .note-dialog{box-shadow:none!important;border:1px solid #1a1a1a}
 html.mode-eink.in-bot-reader .stack.is-open .stack-card,html.mode-eink.legacy-reader-home .stack.is-open .stack-card{border:0!important}
-html.mode-eink.in-bot-reader .avatar,html.mode-eink.legacy-reader-home .avatar{box-shadow:none!important;border:1px solid #222}
+html.mode-eink.in-bot-reader .avatar,html.mode-eink.legacy-reader-home .avatar,html.mode-eink.zbot-desktop-reader .avatar{box-shadow:none!important;border:1px solid #222}
+html.mode-eink:is(.in-bot-reader,.legacy-reader-home,.zbot-desktop-reader,:has(#reader.active)) :is(.drag-ghost,.drag-trash-zone,.edge-dock-zone,.card-quick-mask,.card-quick-menu,#peek-mask,#confirm-mask,#stack-mask,#intent-mask,#command-mask,#settings-mask,#note-mask,#note-editor,#lib-panel,#toast){--app-bg:#fff;--app-fg:#000;--app-muted:#444;--app-card:#fff;--app-elev:#fff;--app-line:#1a1a1a;--app-accent:#000;--app-fill:#f0f0f0;--app-shadow:none;--glass:#fff;--glass-strong:#fff;--deck-1:#f5f5f5;--deck-2:#ebebeb;--bg:#fff;--fg:#000;--muted:#444;--card:#fff;--bar:#fff;--line:#1a1a1a;--soft:#efefef;--accent:#000;color-scheme:light;filter:grayscale(100%) contrast(1.06)!important}
+html.mode-eink:is(.in-bot-reader,.legacy-reader-home,.zbot-desktop-reader,:has(#reader.active)) :is(.drag-ghost,.drag-trash-zone,.edge-dock-zone,.card-quick-menu,#peek-mask,#confirm-mask,#stack-mask,#intent-mask,#command-mask,#settings-mask,#note-mask) :is(*,*::before,*::after){animation:none!important;transition:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;text-shadow:none!important}
+html.mode-eink.zbot-desktop-reader #library *,html.mode-eink.zbot-desktop-reader #library *::before,html.mode-eink.zbot-desktop-reader #library *::after{animation:none!important;transition:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;text-shadow:none!important}
+html.mode-eink:is(.in-bot-reader,.legacy-reader-home,.zbot-desktop-reader,:has(#reader.active)) .drag-ghost{background:#fff!important;color:#000!important;border:1px solid #000!important;box-shadow:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;opacity:1!important}
+html.mode-eink:is(.in-bot-reader,.legacy-reader-home,.zbot-desktop-reader,:has(#reader.active)) .drag-trash-zone{background:#fff!important;color:#000!important;border:1px solid #000!important;box-shadow:none!important}
+html.mode-eink:is(.in-bot-reader,.legacy-reader-home,.zbot-desktop-reader,:has(#reader.active)) .drag-trash-zone.hot{background:#000!important;color:#fff!important;border-color:#000!important;box-shadow:none!important}
+html.mode-eink:is(.in-bot-reader,.legacy-reader-home,.zbot-desktop-reader,:has(#reader.active)) .pinch-merge-ready{box-shadow:0 0 0 2px #000!important}
+html.mode-eink:is(.in-bot-reader,.legacy-reader-home,.zbot-desktop-reader,:has(#reader.active)) :is(.swipe-pill.del,.swipe-pill.share,.swipe-pill.out){background:#000!important;color:#fff!important;box-shadow:none!important}
+html.mode-eink:is(.in-bot-reader,.legacy-reader-home,.zbot-desktop-reader,:has(#reader.active)) .swipe-pill.out{background:#444!important}
 @media (hover:hover){.book:hover{background:color-mix(in srgb,var(--app-fill) 70%,transparent)}}
 .book:active{transform:scale(.985)}
 .book:focus-visible,.stack-head:focus-visible{outline-offset:1px}

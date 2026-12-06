@@ -5,6 +5,7 @@ import ipaddress
 import json
 import os
 import re
+import socket
 from collections.abc import AsyncIterator
 from typing import Any
 from urllib.parse import urlparse
@@ -77,15 +78,39 @@ def resolve_chat_endpoint(raw_base: str, model: str = "") -> tuple[str, str]:
     return f"{base}/chat/completions", "openai"
 
 
+def _is_non_public_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
+        ip_obj = ip_obj.ipv4_mapped
+    return (
+        ip_obj.is_private
+        or ip_obj.is_loopback
+        or ip_obj.is_link_local
+        or ip_obj.is_reserved
+        or ip_obj.is_multicast
+        or ip_obj.is_unspecified
+    )
+
+
 def _is_private_target(url: str) -> bool:
     try:
-        host = (urlparse(url).hostname or "").strip().lower()
-        if not host or host in ("localhost", "0.0.0.0") or host.endswith(".local"):
+        parsed = urlparse(str(url or "").strip())
+        if parsed.scheme not in ("http", "https"):
+            return True
+        host = (parsed.hostname or "").strip().lower()
+        if not host or host in ("localhost", "0.0.0.0") or host.endswith(".local") or host.endswith(".internal"):
             return True
         try:
             ip = ipaddress.ip_address(host)
-            return ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved
+            return _is_non_public_ip(ip)
         except ValueError:
+            port = parsed.port or (443 if parsed.scheme == "https" else 80)
+            infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+            if not infos:
+                return True
+            for info in infos:
+                addr = str(info[4][0]).split("%", 1)[0]
+                if _is_non_public_ip(ipaddress.ip_address(addr)):
+                    return True
             return False
     except Exception:
         return True
@@ -125,7 +150,7 @@ class ModelGateway:
         if _is_private_target(endpoint):
             return {"ok": False, "status": 400, "error": "云端中转仅支持公网接口地址；局域网地址请用手机直连", "usage": zero}
         try:
-            async with httpx.AsyncClient(timeout=50.0) as client:
+            async with httpx.AsyncClient(timeout=50.0, follow_redirects=False) as client:
                 if proto == "openai-responses":
                     sys_parts_r: list[str] = []
                     inp_msgs: list[dict[str, Any]] = []
@@ -331,7 +356,7 @@ class ModelGateway:
                 "tools_unsupported": proto == "openai-responses",
             }
         try:
-            async with httpx.AsyncClient(timeout=55.0) as client:
+            async with httpx.AsyncClient(timeout=55.0, follow_redirects=False) as client:
                 if proto == "anthropic":
                     sys_parts: list[str] = []
                     ant_msgs: list[dict[str, Any]] = []
@@ -519,7 +544,7 @@ class ModelGateway:
         full_parts: list[str] = []
         usage = dict(zero)
         try:
-            async with httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=20.0)) as client:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=20.0), follow_redirects=False) as client:
                 if proto == "anthropic":
                     sys_parts: list[str] = []
                     user_msgs: list[dict[str, Any]] = []
@@ -626,13 +651,17 @@ class ModelGateway:
     async def check_balance(self) -> dict[str, Any]:
         if not self.configured:
             return {"ok": False, "supported": False, "reason": "未连接订阅凭证"}
-        base_low = self.base_url.lower()
+        base_parsed = urlparse(self.base_url)
+        base_host = (base_parsed.hostname or "").strip().lower()
         headers = {"Authorization": f"Bearer {self.api_key}", "Accept": "application/json"}
         try:
-            async with httpx.AsyncClient(timeout=12.0) as client:
-                if "deepseek.com" in base_low:
-                    root = self.base_url[:-3] if base_low.endswith("/v1") else self.base_url
-                    r = await client.get(f"{root}/user/balance", headers=headers)
+            async with httpx.AsyncClient(timeout=12.0, follow_redirects=False) as client:
+                if base_host == "deepseek.com" or base_host.endswith(".deepseek.com"):
+                    root = self.base_url[:-3] if self.base_url.lower().endswith("/v1") else self.base_url
+                    bal_url = f"{root}/user/balance"
+                    if _is_private_target(bal_url):
+                        return {"ok": False, "supported": True, "provider": "DeepSeek", "reason": "Blocked private target"}
+                    r = await client.get(bal_url, headers=headers)
                     if r.status_code == 200:
                         data = r.json()
                         infos = data.get("balance_infos") or []
@@ -650,7 +679,7 @@ class ModelGateway:
                             }
                     return {"ok": False, "supported": True, "provider": "DeepSeek", "reason": f"HTTP {r.status_code}"}
 
-                if "openrouter.ai" in base_low:
+                if base_host == "openrouter.ai" or base_host.endswith(".openrouter.ai"):
                     r = await client.get("https://openrouter.ai/api/v1/credits", headers=headers)
                     if r.status_code == 200:
                         d = (r.json().get("data") or {})
@@ -667,8 +696,11 @@ class ModelGateway:
                         }
                     return {"ok": False, "supported": True, "provider": "OpenRouter", "reason": f"HTTP {r.status_code}"}
 
-                if "siliconflow" in base_low:
-                    r = await client.get(f"{self.base_url}/user/info", headers=headers)
+                if base_host == "siliconflow.cn" or base_host.endswith(".siliconflow.cn") or base_host == "siliconflow.com" or base_host.endswith(".siliconflow.com"):
+                    sf_url = f"{self.base_url}/user/info"
+                    if _is_private_target(sf_url):
+                        return {"ok": False, "supported": True, "provider": "SiliconFlow", "reason": "Blocked private target"}
+                    r = await client.get(sf_url, headers=headers)
                     if r.status_code == 200:
                         d = (r.json().get("data") or {})
                         bal = float(d.get("totalBalance") or d.get("balance") or 0)

@@ -118,6 +118,11 @@ function normalizeAgentEntry(raw, idx, sourceApp, skillsIndex) {
   };
 }
 
+const MAX_ZIP_BYTES = 25 * 1024 * 1024;
+const MAX_ZIP_ENTRIES = 200;
+const MAX_ENTRY_BYTES = 2 * 1024 * 1024;
+const MAX_TOTAL_UNZIP_BYTES = 16 * 1024 * 1024;
+
 export async function parseBotImportData(rawBufferOrText, fileName = 'import.zip', JSZipCtor = null) {
   const lower = String(fileName || '').toLowerCase();
   const ZipLib = JSZipCtor || (typeof window !== 'undefined' ? window.JSZip : null);
@@ -127,15 +132,31 @@ export async function parseBotImportData(rawBufferOrText, fileName = 'import.zip
 
   if (lower.endsWith('.zip')) {
     if (!ZipLib) throw new Error('当前环境缺少 ZIP 解析组件');
+    const rawByteLen = typeof rawBufferOrText === 'string'
+      ? rawBufferOrText.length
+      : Number(rawBufferOrText?.byteLength || rawBufferOrText?.length || 0);
+    if (rawByteLen > MAX_ZIP_BYTES) throw new Error('导入压缩包超过 25 MB 上限');
     const zip = await ZipLib.loadAsync(rawBufferOrText);
-    const entries = Object.values(zip.files).filter(f => !f.dir);
+    const entries = Object.values(zip.files)
+      .filter(f => !f.dir && !/(?:^|[\\/])\.\.(?:[\\/]|$)/.test(String(f.name || '')));
+    if (entries.length > MAX_ZIP_ENTRIES) throw new Error(`导入压缩包条目过多（超过 ${MAX_ZIP_ENTRIES} 个）`);
+    let totalUnzipped = 0;
+    const readEntryTextSafe = async entry => {
+      const decl = Number(entry?._data?.uncompressedSize || 0);
+      if (decl > MAX_ENTRY_BYTES) throw new Error(`压缩包内单文件过大：${entry.name}`);
+      const txt = await entry.async('string');
+      if (txt.length > MAX_ENTRY_BYTES) throw new Error(`压缩包内单文件过大：${entry.name}`);
+      totalUnzipped += txt.length;
+      if (totalUnzipped > MAX_TOTAL_UNZIP_BYTES) throw new Error('导入包解压总大小超过安全上限');
+      return txt;
+    };
 
     // 1. Extract all SKILL.md folders inside the archive
     for (const entry of entries) {
       const norm = entry.name.replace(/\\/g, '/').replace(/^\/+/, '');
       if (/(?:^|\/)SKILL\.md$/i.test(norm)) {
         const dirPath = norm.replace(/\/?SKILL\.md$/i, '');
-        const mdText = await entry.async('string');
+        const mdText = await readEntryTextSafe(entry);
         const { meta, body } = parseFrontmatter(mdText);
         const folderName = dirPath.split('/').pop() || 'skill';
         const skillName = meta.name || folderName;
@@ -163,14 +184,14 @@ export async function parseBotImportData(rawBufferOrText, fileName = 'import.zip
       entries.find(e => /\.json$/i.test(e.name) && !e.name.includes('package.json'));
 
     if (manifestEntry) {
-      jsonPayload = JSON.parse(await manifestEntry.async('string'));
+      jsonPayload = JSON.parse(await readEntryTextSafe(manifestEntry));
     } else {
       // Fallback: synthesize bots from top-level markdown files if a zip of prompts was uploaded
       const mdEntries = entries.filter(e => /\.md$/i.test(e.name) && !/README\.md$/i.test(e.name) && !/SKILL\.md$/i.test(e.name));
       if (mdEntries.length) {
         const agents = [];
         for (const me of mdEntries.slice(0, 40)) {
-          const { meta, body } = parseFrontmatter(await me.async('string'));
+          const { meta, body } = parseFrontmatter(await readEntryTextSafe(me));
           const base = me.name.split('/').pop().replace(/\.md$/i, '');
           agents.push({
             key: slugify(meta.name || base),
@@ -235,7 +256,11 @@ export async function parseBotImportData(rawBufferOrText, fileName = 'import.zip
 export async function parseBotImportFile(file) {
   if (!file) throw new Error('未选择文件');
   const name = String(file.name || 'import.zip');
-  const data = /\.zip$/i.test(name) ? await file.arrayBuffer() : await file.text();
+  const isZip = /\.zip$/i.test(name);
+  if (Number(file.size || 0) > (isZip ? MAX_ZIP_BYTES : MAX_TOTAL_UNZIP_BYTES)) {
+    throw new Error(`导入文件过大（超过 ${isZip ? 25 : 16} MB 上限）`);
+  }
+  const data = isZip ? await file.arrayBuffer() : await file.text();
   return parseBotImportData(data, name);
 }
 
@@ -299,7 +324,7 @@ export function commitBotImport(parsed, { aiBinding = null, styleMode = 'plush',
   let memoriesAdded = 0;
   const routinePayloads = [];
   for (const a of targets) {
-    const bot = allSaved.find(b => b.importKey === a.importKey || b.name === a.name);
+    const bot = allSaved.find(b => b.importKey === a.importKey) || allSaved.find(b => !b.importKey && b.name === a.name);
     if (!bot) continue;
     if (a.memories.length) {
       const mRes = importMemoryText(a.memories.map(m => `- ${String(m).replace(/\s+/g, ' ').trim()}`).join('\n'), {

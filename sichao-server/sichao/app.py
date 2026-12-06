@@ -164,10 +164,10 @@ class SyncExchangeReq(BaseModel):
 
 
 _WEB_ALLOWED_FILES = {
-    "index.html", "app.css", "app.js", "i18n.js", "db.js", "engines.js", "formats.js",
-    "book-finder.js", "phone-use.js", "agent-surface.js", "agent-runtime.js", "task-engine.js",
-    "runtime-client.js", "device-runtime.js", "accounts.js", "ai-accounts-ui.js", "app-config.js",
-    "bots.js", "connectors.js", "memory.js", "sync.js", "importer.js",
+    "index.html", "app.css", "desktop.css", "app.js", "desktop.js", "i18n.js", "db.js", "engines.js", "formats.js",
+    "book-finder.js", "phone-use.js", "agent-surface.js", "agent-runtime.js", "agent-harness.js", "self-drive.js",
+    "task-engine.js", "runtime-client.js", "device-runtime.js", "accounts.js", "ai-accounts-ui.js", "app-config.js",
+    "bots.js", "bot-importer.js", "connectors.js", "memory.js", "sync.js", "importer.js",
     "settings.js", "bilingual.js", "epub-repair.js", "knowledge.js",
     "ai.js", "workspace.js", "stacks.js", "cosmos.js", "command.js",
     "sw.js", "manifest.webmanifest",

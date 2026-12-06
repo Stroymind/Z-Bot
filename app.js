@@ -73,9 +73,9 @@ function haptic(kind = 'light') {
   } catch {}
   try {
     const ms = (k === 'delete' || k === 'error')
-      ? [0, 8, 40, 12]
+      ? [8, 40, 12]
       : k === 'success'
-        ? [0, 8, 42, 12]
+        ? [8, 42, 12]
         : (k === 'heavy' || k === 'snap' || k === 'lift')
           ? 14
           : k === 'medium'
@@ -1666,19 +1666,21 @@ let command = null;
   let sx = 0, sy = 0, lastStepX = 0, pid = null, swiped = false, hold = null;
   const cancelHold = () => { clearTimeout(hold); hold = null; };
   bar.addEventListener('pointerdown', e => {
-    if (!isReaderSpaceActive() || e.button != null && e.button !== 0) return;
+    if (!isReaderSpaceActive() || isBotModalBlockingReader() || (e.button != null && e.button !== 0)) return;
     sx = lastStepX = e.clientX; sy = e.clientY; pid = e.pointerId; swiped = false;
     try { bar.setPointerCapture(e.pointerId); } catch {}
     cancelHold();
     hold = setTimeout(() => {
       hold = null;
+      if (!isReaderSpaceActive() || isBotModalBlockingReader()) return;
       swiped = true;
       haptic('medium');
       command?.openBar({ listen: speechSupported() });
     }, 260);
   });
   bar.addEventListener('pointermove', e => {
-    if (!isReaderSpaceActive() || pid !== e.pointerId) return;
+    if (!isReaderSpaceActive() || isBotModalBlockingReader()) { cancelHold(); return; }
+    if (pid !== e.pointerId) return;
     const dx = e.clientX - sx, dy = e.clientY - sy;
     if (Math.hypot(dx, dy) > 10) cancelHold();
     if (dy < -22 && Math.abs(dy) > Math.abs(dx) * 1.15 && !swiped) {
@@ -1713,8 +1715,10 @@ let command = null;
     }
   });
   bar.addEventListener('pointercancel', () => { pid = null; cancelHold(); });
+  bar.addEventListener('lostpointercapture', () => { pid = null; cancelHold(); });
+  window.addEventListener('blur', () => { pid = null; cancelHold(); });
   bar.onclick = () => {
-    if (!isReaderSpaceActive()) return;
+    if (!isReaderSpaceActive() || isBotModalBlockingReader()) return;
     if (swiped) { swiped = false; return; }
     haptic('light');
     if (intentOpen()) closeIntent(); else openIntent();
@@ -1832,6 +1836,7 @@ let command = null;
     return null;
   };
   const resetPairVisual = () => {
+    const wasPinchActive = !!(pair || stackGest || pinchMergingCards);
     if (pair) {
       for (const t of pair) {
         t.el.classList.remove('pinch-merging', 'pinch-merge-ready');
@@ -1846,18 +1851,15 @@ let command = null;
       if (items) items.style.transform = '';
     }
     pair = null; stackGest = null; d0 = 0; lastRatio = 1; readyBuzz = false;
-    lastShelfMultiTouchAt = Date.now();
-    setTimeout(() => { pinchMergingCards = false; }, 220);
+    if (wasPinchActive) {
+      lastShelfMultiTouchAt = Date.now();
+      setTimeout(() => { pinchMergingCards = false; }, 220);
+    }
   };
   pane.addEventListener('pointerdown', e => {
     if (!isReaderSpaceActive() || isBotModalBlockingReader() || pickMode || currentPane() !== 'shelf') return;
     const target = resolveTarget(e.target);
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY, target });
-    if (pts.size >= 2) {
-      cleanupDragGhosts();
-      lastShelfMultiTouchAt = Date.now();
-      pinchMergingCards = true;
-    }
     if (pts.size === 2) {
       const [p1, p2] = [...pts.values()];
       const t1 = p1.target, t2 = p2.target;
@@ -1868,6 +1870,9 @@ let command = null;
         ? (primaryStack.el.classList.contains('stack') ? primaryStack.el : primaryStack.stackEl)
         : ((!t1 && !t2) ? findStackBetween(p1.y, p2.y) : null);
       if (stackEl) {
+        cleanupDragGhosts();
+        lastShelfMultiTouchAt = Date.now();
+        pinchMergingCards = true;
         const collapsed = stackEl.classList.contains('is-collapsed');
         stackGest = {
           mode: collapsed ? 'expand' : 'collapse',
@@ -1883,6 +1888,9 @@ let command = null;
       const distinct = t1 && t2 && !(t1.kind === t2.kind && t1.id === t2.id)
         && !(t1.kind === 'book' && t2.kind === 'book' && t1.stackId && t1.stackId === t2.stackId);
       if (distinct) {
+        cleanupDragGhosts();
+        lastShelfMultiTouchAt = Date.now();
+        pinchMergingCards = true;
         pair = [t1, t2];
         d0 = Math.max(12, Math.hypot(p1.x - p2.x, p1.y - p2.y));
         lastRatio = 1;
@@ -1896,7 +1904,7 @@ let command = null;
     const rec = pts.get(e.pointerId);
     if (!rec) return;
     rec.x = e.clientX; rec.y = e.clientY;
-    if (pts.size < 2) return;
+    if (pts.size < 2 || (!stackGest && !pair)) return;
     lastShelfMultiTouchAt = Date.now();
     const [p1, p2] = [...pts.values()];
     if (!stackGest && pair) {
@@ -1960,7 +1968,6 @@ let command = null;
   const end = async e => {
     if (!pts.has(e.pointerId)) return;
     pts.delete(e.pointerId);
-    lastShelfMultiTouchAt = Date.now();
     if (pts.size >= 2) return;
     if (stackGest) {
       const done = e.type === 'pointerup' && stackGest.ready;
@@ -4511,8 +4518,13 @@ $('#cmd-input')?.addEventListener('input', e => {
   $('#cmd-send')?.classList.toggle('ready', !!String(e.target?.value || '').trim());
 });
 for (const searchId of ['#search', '#note-search', '#graph-search']) {
-  $(searchId)?.addEventListener('keydown', e => {
-    if (e.key !== 'Enter') return;
+  const searchEl = $(searchId);
+  if (!searchEl) continue;
+  let searchComposing = false;
+  searchEl.addEventListener('compositionstart', () => { searchComposing = true; });
+  searchEl.addEventListener('compositionend', () => { searchComposing = false; });
+  searchEl.addEventListener('keydown', e => {
+    if (e.key !== 'Enter' || e.isComposing || searchComposing || e.keyCode === 229) return;
     const raw = String(e.target?.value || '').trim();
     if (!raw) return;
     const parsed = parseNaturalCommands(raw, { reading: false, pane: currentPane() });
