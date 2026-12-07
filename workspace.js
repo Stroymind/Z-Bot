@@ -1,7 +1,4 @@
-import { openAccountsSheet } from './ai-accounts-ui.js';
 import { aiConfigured, askText, explainText } from './ai.js';
-import { getActiveBot, renderBotSvg, triggerBotMood } from './bots.js';
-import { importMemoryText } from './memory.js';
 import {
   createNote, deleteNote, extractKeyPoints, linkNotes, listLinks, listNotes,
   makeTitle, parseTags, saveNote, suggestTags, unlinkPair
@@ -11,7 +8,7 @@ import { fuzzyScore } from './command.js';
 
 const $ = s => document.querySelector(s);
 const state = { notes: [], links: [], filter: { q: '', kind: 'all', tag: '' }, editing: null, focusId: null, ai: null };
-let api = { toast() {}, openPassage() {}, onHighlightsChanged() {} };
+let api = { toast() {}, openPassage() {}, onHighlightsChanged() {}, copyText() {}, cycleAppearance() {}, confirm() {}, getActiveAssistant: null, onAssistantMood: null, openAiSettings: null, saveToMemory: null };
 
 function h(tag, cls, text) {
   const node = document.createElement(tag);
@@ -815,6 +812,96 @@ export function setGraphSearch(open) {
   if (open) $('#graph-search')?.focus({ preventScroll: true });
 }
 
+const SAFE_SVG_TAGS = new Set([
+  'svg', 'g', 'path', 'circle', 'rect', 'line', 'polyline', 'polygon',
+  'ellipse', 'defs', 'lineargradient', 'radialgradient', 'stop'
+]);
+const SAFE_SVG_CANONICAL_TAGS = {
+  lineargradient: 'linearGradient',
+  radialgradient: 'radialGradient'
+};
+const SAFE_SVG_ATTRS = new Set([
+  'viewbox', 'width', 'height', 'fill', 'stroke', 'stroke-width', 'stroke-linecap',
+  'stroke-linejoin', 'stroke-miterlimit', 'stroke-dasharray', 'd', 'cx', 'cy', 'r',
+  'rx', 'ry', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'points', 'opacity', 'fill-opacity',
+  'stroke-opacity', 'transform', 'offset', 'stop-color', 'stop-opacity', 'id', 'class',
+  'aria-hidden', 'role', 'gradientunits', 'fx', 'fy'
+]);
+const SAFE_HTML_AVATAR_ATTRS = new Set([
+  'class', 'alt', 'decoding', 'draggable', 'aria-hidden', 'role',
+  'data-dark-body', 'data-bot-shape', 'data-style-mode', 'data-avatar-state'
+]);
+
+function sanitizeAvatarStyle(rawStyle) {
+  return String(rawStyle || '')
+    .split(';')
+    .map(s => s.trim())
+    .filter(decl => /^(?:color|background-color|--[a-z0-9_-]+)\s*:\s*[#a-z0-9.,%\s+-]+$/i.test(decl))
+    .join('; ');
+}
+
+function renderSafeAvatar(container, rawHtml) {
+  container.replaceChildren();
+  const src = String(rawHtml || '').trim();
+  if (!src || typeof DOMParser === 'undefined') return;
+  try {
+    const doc = new DOMParser().parseFromString(src, 'text/html');
+    const rootEl = doc.body?.firstElementChild;
+    if (!rootEl) return;
+    const sanitizeSvg = el => {
+      const low = String(el.tagName || '').toLowerCase();
+      if (!SAFE_SVG_TAGS.has(low)) return null;
+      const tag = SAFE_SVG_CANONICAL_TAGS[low] || low;
+      const clean = document.createElementNS('http://www.w3.org/2000/svg', tag);
+      for (const attr of Array.from(el.attributes || [])) {
+        const attrLow = attr.name.toLowerCase();
+        if (attrLow.startsWith('on') || !SAFE_SVG_ATTRS.has(attrLow)) continue;
+        const val = String(attr.value || '');
+        if (/javascript:|data:|url\s*\(/i.test(val)) continue;
+        clean.setAttribute(attr.name, val);
+      }
+      for (const child of Array.from(el.children || [])) {
+        const safeChild = sanitizeSvg(child);
+        if (safeChild) clean.appendChild(safeChild);
+      }
+      return clean;
+    };
+    const sanitizeNode = el => {
+      const low = String(el.tagName || '').toLowerCase();
+      if (low === 'svg' || SAFE_SVG_TAGS.has(low)) return sanitizeSvg(el);
+      if (low !== 'span' && low !== 'img') return null;
+      const clean = document.createElement(low);
+      for (const attr of Array.from(el.attributes || [])) {
+        const attrLow = attr.name.toLowerCase();
+        if (attrLow.startsWith('on')) continue;
+        const val = String(attr.value || '');
+        if (attrLow === 'src' && low === 'img') {
+          if (/^(?:\.?\/)?(?:icons|assets)\/[a-zA-Z0-9_.\-\/]+\.(?:webp|png|jpg|jpeg)$/.test(val.trim())) {
+            clean.setAttribute('src', val.trim());
+          }
+          continue;
+        }
+        if (attrLow === 'style') {
+          const safeCss = sanitizeAvatarStyle(val);
+          if (safeCss) clean.setAttribute('style', safeCss);
+          continue;
+        }
+        if (SAFE_HTML_AVATAR_ATTRS.has(attrLow)) {
+          clean.setAttribute(attr.name, val);
+        }
+      }
+      if (low === 'img' && !clean.getAttribute('src')) return null;
+      for (const child of Array.from(el.children || [])) {
+        const safeChild = sanitizeNode(child);
+        if (safeChild) clean.appendChild(safeChild);
+      }
+      return clean;
+    };
+    const safeRoot = sanitizeNode(rootEl);
+    if (safeRoot) container.appendChild(safeRoot);
+  } catch {}
+}
+
 let aiToken = 0;
 export function openAssistant(opts) {
   const mask = $('#ai-mask');
@@ -822,13 +909,13 @@ export function openAssistant(opts) {
   const quote = String(opts?.quote || '').trim();
   if (!quote) { api.toast('没有可以解释的文字'); return; }
   const token = ++aiToken;
-  const bot = getActiveBot();
+  const assistant = api.getActiveAssistant?.() || { name: 'Zone', avatarHtml: '' };
   state.ai = { ...opts, quote, answer: '', points: extractKeyPoints(quote), token };
-  $('#ai-title').textContent = `${bot?.name || 'Zone'} · AI 解读`;
+  $('#ai-title').textContent = `${assistant.name || 'Zone'} · AI 解读`;
   const sub = $('#ai-sub');
   if (sub) sub.textContent = opts?.context ? String(opts.context).slice(0, 34) : '选中段落 · 深度伴读';
   const av = $('#ai-bot-av');
-  if (av && bot) av.innerHTML = renderBotSvg(bot.shape, bot.accent, bot.id);
+  if (av) renderSafeAvatar(av, assistant.avatarHtml);
   $('#ai-quote').textContent = quote.length > 260 ? quote.slice(0, 260) + '…' : quote;
   const body = $('#ai-body');
   body.replaceChildren();
@@ -853,7 +940,7 @@ export function openAssistant(opts) {
       const ans = h('div', 'ai-answer', text);
       body.prepend(ans);
       const svg = $('#ai-bot-av .bot-glyph');
-      if (svg) triggerBotMood(svg, 'laugh');
+      if (svg) api.onAssistantMood?.(svg, 'laugh');
       try { navigator.vibrate?.([10, 24, 12]); } catch {}
     }).catch(err => {
       if (token !== aiToken) return;
@@ -872,7 +959,8 @@ export function openAssistant(opts) {
 }
 
 function openAiSettings() {
-  openAccountsSheet();
+  if (api.openAiSettings) api.openAiSettings();
+  else window.dispatchEvent(new CustomEvent('zone-reader:open-ai-settings'));
 }
 
 const focusReturn = new WeakMap();
@@ -1024,14 +1112,37 @@ export function initWorkspace(nextApi) {
   $('#ai-copy')?.addEventListener('click', async () => {
     const txt = [state.ai?.quote ? `「${state.ai.quote}」` : '', state.ai?.answer || (state.ai?.points || []).join('\n')].filter(Boolean).join('\n\n');
     if (!txt) return;
-    await api.copyText?.(txt);
-    api.toast('已复制解读内容');
+    try {
+      if (typeof api.copyText === 'function') {
+        const res = await api.copyText(txt);
+        if (res === false) throw new Error('copy failed');
+      } else if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(txt);
+      } else {
+        throw new Error('copy unavailable');
+      }
+      api.toast('已复制解读内容');
+    } catch {
+      api.toast('复制失败，请手动选择复制');
+    }
   });
-  $('#ai-to-kb')?.addEventListener('click', () => {
+  $('#ai-to-kb')?.addEventListener('click', async () => {
     const txt = [state.ai?.quote ? `摘录：${state.ai.quote.slice(0, 140)}` : '', state.ai?.answer || (state.ai?.points || []).join('；')].filter(Boolean).join('\n');
     if (!txt) return;
-    importMemoryText(txt.slice(0, 560), { source: state.ai?.bookTitle ? `《${state.ai.bookTitle}》AI 解读` : 'AI 解读', scope: 'global', kind: 'memory' });
-    api.toast('已存入云端知识库');
+    const meta = { source: state.ai?.bookTitle ? `《${state.ai.bookTitle}》AI 解读` : 'AI 解读', scope: 'global', kind: 'memory' };
+    try {
+      if (typeof api.saveToMemory === 'function') {
+        const res = await api.saveToMemory(txt.slice(0, 560), meta);
+        if (res === false) throw new Error('saveToMemory returned false');
+        api.toast('已存入云端知识库');
+      } else {
+        await createNote({ title: meta.source, body: txt, quote: state.ai?.quote || '', tags: ['AI解读'] });
+        await refreshWorkspace();
+        api.toast('已保存为本地笔记');
+      }
+    } catch {
+      api.toast('保存失败，请稍后重试');
+    }
   });
   $('#ai-quick-chips')?.addEventListener('click', e => {
     const btn = e.target.closest('[data-ai-q]');

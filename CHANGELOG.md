@@ -12,6 +12,19 @@
 
 ## 迭代里程碑
 
+### `reader-universal-v1.0.0`（基于 `v5.4.2` · 2026-12-07）— 阅读内核零耦合拆分、通用多 AI 适配协议、MCP 服务与双轮 Codex 安全/自治加固
+- **纯净 17 模块阅读内核零耦合拆分（`workspace.js` / `reader-plugin/reader-core-manifest.json`）**：
+  - 将阅读器 17 个核心模块从 Zbot 平台模块（`ai-accounts-ui.js`、`bots.js`、`memory.js` 等）中彻底解耦，支持本地笔记回退与按需注入宿主能力；在 `workspace.js` 中对宿主头像实行严格的 SVG / 本地静态资产白名单清洗，并将 `#ai-copy` 与 `#ai-to-kb` 改为真实异步 `await` 成功后才提示完成。
+- **通用多 AI / Agent Harness 接入协议（`reader-bridge.js` / `ai.js` / `mcp/zone-reader-mcp.mjs`）**：
+  - **浏览器 `ZoneReaderBridge`**：提供 `window.ZoneReaderBridge` SDK 及基于严格 `allowedHostOrigins` + `event.source === window.parent` 校验的 iframe JSON-RPC 2.0 协议，支持基于 `Map` 的工具路由、严格参数校验、幂等 `dispose()` 生命周期及双向会话绑定的 `host/ai_complete` 反向 AI 委托（含 `aiComplete: false` 会话级撤销）；
+  - **零依赖 Stdio MCP Server（`mcp/zone-reader-mcp.mjs`）**：基于原生 Node.js 实现 7 个书库/笔记/星海图谱/Obsidian 导出工具及 EPUB 解析，内建逐段 `lstat` 无符号链接防逃逸边界、独占临时文件原子替换、跨进程文件锁、严格损坏拒写索引（Fail-Closed）、导入根目录白名单、EPUB 解压后 spine 展开预算硬上限、以及 stdio 分帧长度限制与单条请求错误隔离；
+  - **多模型直连与安全隔离（`ai.js`）**：新增 DeepSeek（`deepseek-chat`）、DeepSeek R1（`deepseek-reasoner`）、Kimi (Moonshot)、通义千问 Qwen、SiliconFlow、Ollama 本地模型预设，绑定宿主适配器 `this` 上下文，严格校验用量与温度范围，并在跨 Origin 切换 `baseUrl` 时清除继承凭据。
+- **双轮 Codex 独立审计与自治 / 原生安全加固（`self-drive.js` / `agent-harness.js` / `phone-use.js` / Android 原生）**：
+  - **`self-drive.js` & `app.js`**：引入单调会话代际（`generation`）与 `expectedGeneration` 校验，彻底阻断手动停止后异步回调意外重启自驱会话，并保留首轮显式 `maxRounds`；
+  - **`agent-harness.js`**：按递归键序规范化工具参数去重签名，在模型返回与工具调用前均检查 `AbortSignal` 并将中断信号透传给工具，同时校验 `pending` 与 `in_progress` 任务状态；
+  - **`phone-use.js`**：系统权限与使用限额弹窗改为暂停交由用户亲自处理（不再自动放行）；批处理遇到任一步返回 `ok: false` 立即中止后续动作；停止后 `activeRunToken` 阻断首步 `bi === 0`；高风险识别覆盖明文「删除」与「提交订单」等不可逆节点并改为一次性确认后切回目标包重检屏幕；所有未完成/被拦截/取消退出均如实返回 `ok: false` 与明确 `reason`；
+  - **Android 原生**：`MainActivity.java` 修复 `zone_edge_dock_v1` 每次启动误清空为一次性 `_schema_v` 迁移，授权回调绑定本地 Origin 核验与销毁清理；`ZonePhoneUsePlugin.java` 改用 `ComponentName.unflattenFromString` 精确比对无障碍服务；`android/app/build.gradle` 增加 `ZBOT_KEYSTORE_*` 环境变量覆盖签名配置。
+
 ### `v5.4.2` (`zbot-v5.4.2`, `versionCode 13` · 2026-12-06) — 自主发消息与自动停止、多行光标编辑、线性马达手感与移动端打磨
 - **窗口内自主发消息 + 三层「做完自动停止」（`self-drive.js` / `phone-use.js` / `agent-harness.js`）**：
   - 新增原生工具 `self_message`：智能体无需依赖容易死锁的无障碍自点击，直接在当前聊天输入框逐字输入下一步指令并发送（气泡标记 `自主指令 · 1/N`），串联 `phone_use` 或多轮规划任务；

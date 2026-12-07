@@ -10,9 +10,15 @@ export const AI_PRESETS = [
   { id: 'openai', label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4.1-mini' },
   { id: 'codex', label: 'Codex', baseUrl: 'https://api.openai.com/v1', model: 'gpt-5.1-codex-mini' },
   { id: 'claude', label: 'Claude', baseUrl: 'https://api.anthropic.com/v1', model: 'claude-sonnet-4-5' },
+  { id: 'deepseek', label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
+  { id: 'deepseek-r1', label: 'DeepSeek R1', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-reasoner' },
+  { id: 'moonshot', label: 'Kimi / Moonshot', baseUrl: 'https://api.moonshot.cn/v1', model: 'kimi-k2-0711-preview' },
+  { id: 'qwen', label: '通义千问 Qwen', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus' },
+  { id: 'siliconflow', label: 'SiliconFlow 硅基流动', baseUrl: 'https://api.siliconflow.cn/v1', model: 'deepseek-ai/DeepSeek-V3' },
   { id: 'openrouter', label: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', model: 'google/gemini-2.5-flash' },
   { id: 'grok', label: 'Grok', baseUrl: 'https://api.x.ai/v1', model: 'grok-3-mini' },
   { id: 'groq', label: 'Groq', baseUrl: 'https://api.groq.com/openai/v1', model: 'llama-3.3-70b-versatile' },
+  { id: 'ollama', label: 'Ollama 本地模型', baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:7b' },
   { id: 'codex-cli', label: 'ChatGPT 订阅服务', baseUrl: 'http://127.0.0.1:8787/v1', model: 'codex-cli', localBridge: true },
   { id: 'gemini-cli', label: 'Gemini 订阅服务', baseUrl: 'http://127.0.0.1:8787/v1', model: 'gemini-cli', localBridge: true },
   { id: 'claude-cli', label: 'Claude 订阅服务', baseUrl: 'http://127.0.0.1:8787/v1', model: 'claude-cli', localBridge: true }
@@ -158,6 +164,22 @@ export function registerAccountResolver(fn) { accountResolver = typeof fn === 'f
 export async function resolveCallConfig(cfg) {
   if (cfg?.accountId && accountResolver) return accountResolver(cfg);
   return cfg;
+}
+
+let hostAiAdapter = null;
+export function registerHostAiAdapter(adapter) {
+  if (adapter == null) { hostAiAdapter = null; return null; }
+  if (typeof adapter?.complete !== 'function') throw new Error('Host AI adapter requires a complete() function');
+  const boundComplete = adapter.complete.bind(adapter);
+  hostAiAdapter = { name: String(adapter.name || 'Host AI'), complete: boundComplete };
+  return hostAiAdapter;
+}
+export function getHostAiAdapter() {
+  if (hostAiAdapter) return hostAiAdapter;
+  if (typeof window !== 'undefined' && typeof window.ZoneReaderHost?.complete === 'function') {
+    return { name: String(window.ZoneReaderHost.name || 'ZoneReaderHost'), complete: window.ZoneReaderHost.complete.bind(window.ZoneReaderHost) };
+  }
+  return null;
 }
 
 function readAccounts() {
@@ -368,6 +390,7 @@ export function getAiConfig() {
 }
 
 export function aiConfigured() {
+  if (getHostAiAdapter()) return true;
   if (defaultAccountConfig()) return true;
   return !!String(getLegacyConfig().apiKey || '').trim();
 }
@@ -528,8 +551,65 @@ function toAnthropicBody(messages, model, temperature, maxTokens = 2048) {
 }
 
 export async function complete(messages, override) {
+  const host = (!override?.apiKey && !override?.accountId && !override?.baseUrl) ? getHostAiAdapter() : null;
+  if (host) {
+    const rawMsgs = Array.isArray(messages) ? messages : [];
+    let msgBytes = 0;
+    try { msgBytes = JSON.stringify(rawMsgs).length; } catch { throw new Error('宿主 AI 消息不可序列化'); }
+    if (msgBytes > 524288) throw new Error('宿主 AI 请求体过大');
+    const rawTemp = Number(override?.temperature);
+    const safeTemp = Number.isFinite(rawTemp) ? Math.max(0, Math.min(2, rawTemp)) : 0.3;
+    const rawMeta = (override?.meta && typeof override.meta === 'object' && !Array.isArray(override.meta)) ? override.meta : {};
+    const safeMeta = {};
+    for (const k of ['source', 'bookTitle', 'action', 'kind']) {
+      if (rawMeta[k] != null && (typeof rawMeta[k] === 'string' || typeof rawMeta[k] === 'number' || typeof rawMeta[k] === 'boolean')) {
+        safeMeta[k] = String(rawMeta[k]).slice(0, 240);
+      }
+    }
+    const res = await host.complete({
+      messages: rawMsgs,
+      model: String(override?.model || '').slice(0, 120),
+      temperature: safeTemp,
+      meta: safeMeta
+    });
+    const text = typeof res === 'string' ? res : String(res?.content ?? res?.text ?? '');
+    const reasoning = typeof res === 'object' ? String(res?.reasoning ?? res?.reasoning_content ?? '') : '';
+    const out = text.slice(0, 524288).trim();
+    if (!out) throw new Error('宿主 AI 没有返回文字');
+    const safeReasoning = reasoning.slice(0, 131072).trim();
+    const u = (typeof res === 'object' && res?.usage && typeof res.usage === 'object') ? res.usage : {};
+    const cleanTok = v => {
+      const n = Number(v);
+      return Number.isFinite(n) && n >= 0 ? Math.min(10000000, Math.floor(n)) : 0;
+    };
+    const pt = cleanTok(u.promptTokens ?? u.prompt_tokens);
+    const ct = cleanTok(u.completionTokens ?? u.completion_tokens);
+    const tt = cleanTok(u.totalTokens ?? u.total_tokens) || (pt + ct);
+    const estIn = Math.ceil(msgBytes * 0.45);
+    const estOut = Math.ceil((out.length + safeReasoning.length) * 0.65);
+    recordAiUsage(tt > 0 ? { promptTokens: pt, completionTokens: ct, totalTokens: tt } : { promptTokens: estIn, completionTokens: estOut, totalTokens: estIn + estOut }, override?.model || host.name);
+    return safeReasoning ? `<think>${safeReasoning}</think>\n${out}` : out;
+  }
   const base = override && !override.accountId && override.apiKey ? getLegacyConfig() : getAiConfig();
-  const cfg = await resolveCallConfig(Object.assign({}, base, override || {}));
+  const merged = Object.assign({}, base, override || {});
+  if (override?.baseUrl && !override.apiKey) {
+    try {
+      const ovOrigin = new URL(String(override.baseUrl)).origin;
+      const baseOrigin = base?.baseUrl ? new URL(String(base.baseUrl)).origin : '';
+      if (!baseOrigin || ovOrigin !== baseOrigin) {
+        delete merged.apiKey;
+        delete merged.accountId;
+        delete merged.accessToken;
+        delete merged.refreshToken;
+      }
+    } catch {
+      delete merged.apiKey;
+      delete merged.accountId;
+      delete merged.accessToken;
+      delete merged.refreshToken;
+    }
+  }
+  const cfg = await resolveCallConfig(merged);
   const apiKey = String(cfg.apiKey || '').replace(/[\r\n\u200b-\u200d\ufeff]+/g, '').trim();
   if (!apiKey) {
     const err = new Error('尚未连接 AI 账号');

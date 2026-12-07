@@ -110,6 +110,11 @@ function clampDelaySec(val) {
  */
 export function createSelfDriveController({ onStateChange = null } = {}) {
   let activeSession = null;
+  let generation = 0;
+
+  function getGeneration() {
+    return generation;
+  }
 
   function notify(meta = {}) {
     try {
@@ -127,9 +132,12 @@ export function createSelfDriveController({ onStateChange = null } = {}) {
 
   function ensureSession({ botId = '', rootGoal = '', doneCriteria = '', maxRounds } = {}) {
     const cleanBotId = String(botId || '').trim();
+    const hasExplicitMax = maxRounds != null && Number.isFinite(Number(maxRounds)) && Number(maxRounds) > 0;
     const clampedMax = clampMaxRounds(maxRounds);
     if (activeSession && !activeSession.aborted && activeSession.botId === cleanBotId) {
-      activeSession.maxRounds = Math.min(activeSession.maxRounds, clampedMax);
+      if (hasExplicitMax) {
+        activeSession.maxRounds = Math.min(activeSession.maxRounds, clampedMax);
+      }
       if (!activeSession.rootGoal && rootGoal) activeSession.rootGoal = String(rootGoal).trim();
       if (!activeSession.doneCriteria && doneCriteria) activeSession.doneCriteria = String(doneCriteria).trim();
       return activeSession;
@@ -137,6 +145,7 @@ export function createSelfDriveController({ onStateChange = null } = {}) {
     if (activeSession?.timerId) clearTimeout(activeSession.timerId);
     activeSession = {
       id: `sd-${Date.now().toString(36)}`,
+      generation,
       botId: cleanBotId,
       rootGoal: String(rootGoal || '').trim(),
       doneCriteria: String(doneCriteria || '').trim(),
@@ -159,7 +168,10 @@ export function createSelfDriveController({ onStateChange = null } = {}) {
     if (clean) activeSession.completedLog.push(clean);
   }
 
-  function validateNextDispatch({ botId = '', message = '', doneCriteria = '', maxRounds, delaySec = 0, rootGoal = '' } = {}) {
+  function validateNextDispatch({ botId = '', message = '', doneCriteria = '', maxRounds, delaySec = 0, rootGoal = '', expectedGeneration = null } = {}) {
+    if (expectedGeneration != null && expectedGeneration !== generation) {
+      return { ok: false, stopReason: 'aborted', reason: 'STOP: User already stopped the autonomous session.' };
+    }
     if (activeSession?.aborted && activeSession.botId === String(botId || '').trim()) {
       return { ok: false, stopReason: 'aborted', reason: 'STOP: User already stopped the autonomous session.' };
     }
@@ -216,6 +228,7 @@ export function createSelfDriveController({ onStateChange = null } = {}) {
   }
 
   function finish(reason = '') {
+    generation++;
     if (!activeSession) return;
     if (activeSession.timerId) {
       clearTimeout(activeSession.timerId);
@@ -226,6 +239,7 @@ export function createSelfDriveController({ onStateChange = null } = {}) {
   }
 
   function stop(reason = '已手动停止自主执行') {
+    generation++;
     if (!activeSession) return false;
     const target = activeSession;
     target.aborted = true;
@@ -240,6 +254,7 @@ export function createSelfDriveController({ onStateChange = null } = {}) {
   }
 
   return {
+    getGeneration,
     getSession,
     isActiveForBot,
     ensureSession,

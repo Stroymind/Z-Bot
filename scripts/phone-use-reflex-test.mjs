@@ -25,8 +25,21 @@ const limitHit = pu.detectRoutineBlocker({
   ]
 });
 assert.equal(limitHit?.kind, 'app_limit');
+assert.equal(limitHit?.requiresUser, true, 'App usage limit must pause for user instead of bypassing automatically');
 assert.equal(limitHit?.x, 540);
 assert.equal(limitHit?.y, 1420);
+
+const permHit = pu.detectRoutineBlocker({
+  pkg: 'com.google.android.permissioncontroller',
+  w: 1080,
+  h: 2400,
+  nodes: [
+    { idx: 0, text: '是否允许访问位置信息？', cx: 540, cy: 900 },
+    { idx: 1, text: '仅在使用该应用时允许', c: 1, cx: 540, cy: 1500 }
+  ]
+});
+assert.equal(permHit?.kind, 'permission');
+assert.equal(permHit?.requiresUser, true, 'System permission dialog must pause for user instead of auto-allowing');
 
 const adHit = pu.detectRoutineBlocker({
   pkg: 'com.MobileTicket',
@@ -64,15 +77,12 @@ const normalScreen = pu.detectRoutineBlocker({
 assert.equal(normalScreen, null);
 
 assert.equal(pu.isDangerousStep({ action: 'tap', x: 540, y: 1420 }, [{ text: '延时使用', cx: 540, cy: 1420 }]), '');
-assert.equal(pu.isDangerousStep({ action: 'tap', x: 540, y: 1420 }, [{ text: '提交订单', cx: 540, cy: 1420 }]), '');
+assert.ok(pu.isDangerousStep({ action: 'tap', x: 540, y: 1420 }, [{ text: '提交订单', cx: 540, cy: 1420 }]).includes('提交订单'));
+assert.ok(pu.isDangerousStep({ action: 'tap', x: 540, y: 1420 }, [{ text: '删除', cx: 540, cy: 1420 }]).includes('删除'));
 assert.equal(pu.isDangerousStep({ action: 'defer_checkpoint', deferTitle: '立即支付 553元' }, []), '');
 assert.ok(pu.isDangerousStep({ action: 'tap', x: 540, y: 1420 }, [{ text: '立即支付 ¥553', cx: 540, cy: 1420 }]).includes('立即支付'));
 
 const screens = [
-  {
-    pkg: 'com.coloros.digitalwellbeing', w: 1080, h: 2400, uiHash: 'h1',
-    nodes: [{ idx: 0, text: '已达到今日使用限额', cx: 540, cy: 900 }, { idx: 1, text: '延时使用', c: 1, cx: 540, cy: 1420 }]
-  },
   {
     pkg: 'com.MobileTicket', w: 1080, h: 2400, uiHash: 'h2',
     nodes: [{ idx: 0, text: '跳过 3s', c: 1, cx: 960, cy: 140, b: [860, 100, 1040, 180] }]
@@ -165,12 +175,10 @@ try {
   assert.equal(out.ok, true);
   assert.equal(confirmCalls, 0, 'Zero needless confirmation interruptions during routine + deferred checkout flow');
   assert.equal(actionsTaken[0].action, 'tap');
-  assert.equal(actionsTaken[0].y, 1420, 'Auto-reflex tapped 延时使用 without LLM');
-  assert.equal(actionsTaken[1].action, 'tap');
-  assert.equal(actionsTaken[1].x, 960, 'Auto-reflex skipped splash ad without LLM');
-  assert.equal(actionsTaken[2].action, 'type');
-  assert.equal(actionsTaken[2].x, 520);
-  assert.equal(actionsTaken[2].submit, true, 'One-shot tap+type+submit executed');
+  assert.equal(actionsTaken[0].x, 960, 'Auto-reflex skipped splash ad without LLM');
+  assert.equal(actionsTaken[1].action, 'type');
+  assert.equal(actionsTaken[1].x, 520);
+  assert.equal(actionsTaken[1].submit, true, 'One-shot tap+type+submit executed');
   assert.equal(out.deferred.length, 1);
   assert.ok(out.summary.includes('待你最后亲自确认/付款') && out.summary.includes('G123'));
 
@@ -386,6 +394,114 @@ try {
     assert.equal(xhsActions[3].x, 980);
     assert.equal(xhsActions[3].text, '发布');
     assert.equal(out2.tasks.filter(t => t.status === 'done').length, 2, 'Workflow checklist tracks both tasks as verified done');
+
+    // Scenario 3: Permission dialog pause, failed batch abort, & late-stop cancellation
+    {
+      let permNativeTaps = 0;
+      const permScreen = {
+        pkg: 'com.google.android.permissioncontroller', w: 1080, h: 2400, uiHash: 'perm1',
+        nodes: [
+          { idx: 0, text: '允许访问通讯录？', cx: 540, cy: 900 },
+          { idx: 1, text: '仅在使用该应用时允许', c: 1, cx: 540, cy: 1500 }
+        ]
+      };
+      globalThis.window.Capacitor.Plugins.ZonePhoneUse = {
+        async getStatus() { return { available: true, enabled: true, running: true, systemEnabled: true, stopRequested: false }; },
+        async resetStop() { return { ok: true }; },
+        async setOverlay() { return { ok: true }; },
+        async bringToFront() { return { ok: true }; },
+        async dumpScreen() { return permScreen; },
+        async captureScreen() { return { ...permScreen, hasImage: false }; },
+        async performAction() { permNativeTaps++; return { ok: true }; }
+      };
+      const permRes = await pu.runPhoneUseTask('打开微信', { aiConfig: { baseUrl: `http://127.0.0.1:${xhsPort}/v1`, apiKey: 'test', model: 'mock', proto: 'openai' } });
+      assert.equal(permRes.ok, false);
+      assert.equal(permRes.reason, 'system-permission');
+      assert.equal(permNativeTaps, 0, 'System permission dialog must NEVER be auto-clicked');
+    }
+
+    {
+      const batchLog = [];
+      let batchLlm = 0;
+      const batchScreen = {
+        pkg: 'com.tencent.mm', w: 1080, h: 2400, uiHash: 'b1',
+        nodes: [
+          { idx: 1, text: '输入框', e: 1, cx: 400, cy: 2000 },
+          { idx: 2, text: '发送', c: 1, cx: 960, cy: 2000 }
+        ]
+      };
+      globalThis.window.Capacitor.Plugins.ZonePhoneUse = {
+        async getStatus() { return { available: true, enabled: true, running: true, systemEnabled: true, stopRequested: false }; },
+        async resetStop() { return { ok: true }; },
+        async setOverlay() { return { ok: true }; },
+        async bringToFront() { return { ok: true }; },
+        async dumpScreen() { return batchScreen; },
+        async captureScreen() { return { ...batchScreen, hasImage: false }; },
+        async performAction(a) {
+          batchLog.push(a);
+          if (a.action === 'type') return { ok: false };
+          return { ok: true };
+        }
+      };
+      const batchSrv = http.createServer(async (req, res) => {
+        for await (const _ of req) {}
+        batchLlm++;
+        const rep = batchLlm === 1
+          ? {
+              thought: '输入并点击发送',
+              actions: [
+                { action: 'type', mark: 1, targetLabel: '输入框', text: '测试' },
+                { action: 'tap', mark: 2, targetLabel: '发送' }
+              ]
+            }
+          : { thought: '中止', action: 'ask_user', summary: '输入失败' };
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(rep) } }] }));
+      });
+      await new Promise(r => batchSrv.listen(0, '127.0.0.1', r));
+      try {
+        const bp = batchSrv.address().port;
+        const bRes = await pu.runPhoneUseTask('发微信消息', { aiConfig: { baseUrl: `http://127.0.0.1:${bp}/v1`, apiKey: 'test', model: 'mock', proto: 'openai' } });
+        assert.equal(bRes.ok, false);
+        assert.equal(batchLog.length, 1, 'Failed batch step must abort remaining batch actions before tap 发送');
+        assert.equal(batchLog[0].action, 'type');
+      } finally {
+        batchSrv.closeAllConnections();
+        batchSrv.close();
+      }
+    }
+
+    {
+      const stopTaps = [];
+      const okScreen = { pkg: 'com.tencent.mm', w: 1080, h: 2400, uiHash: 's1', nodes: [{ idx: 1, text: '按钮', c: 1, cx: 500, cy: 500 }] };
+      globalThis.window.Capacitor.Plugins.ZonePhoneUse = {
+        async getStatus() { return { available: true, enabled: true, running: true, systemEnabled: true, stopRequested: false }; },
+        async resetStop() { return { ok: true }; },
+        async setOverlay() { return { ok: true }; },
+        async bringToFront() { return { ok: true }; },
+        async dumpScreen() { return okScreen; },
+        async captureScreen() { return { ...okScreen, hasImage: false }; },
+        async performAction(a) { stopTaps.push(a); return { ok: true }; }
+      };
+      const slowSrv = http.createServer(async (req, res) => {
+        for await (const _ of req) {}
+        await pu.stopPhoneUse();
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ action: 'tap', mark: 1, targetLabel: '按钮' }) } }] }));
+      });
+      await new Promise(r => slowSrv.listen(0, '127.0.0.1', r));
+      try {
+        const sp = slowSrv.address().port;
+        const sRes = await pu.runPhoneUseTask('点击按钮', { aiConfig: { baseUrl: `http://127.0.0.1:${sp}/v1`, apiKey: 'test', model: 'mock', proto: 'openai' } });
+        assert.equal(sRes.ok, false);
+        assert.equal(sRes.reason, 'cancelled');
+        assert.equal(stopTaps.length, 0, 'Stop requested during LLM response must prevent index-0 batch tap');
+      } finally {
+        slowSrv.closeAllConnections();
+        slowSrv.close();
+      }
+    }
+
     console.log(JSON.stringify({
       passed: true,
       scenario1: { llmTurns: llmTurn, actionsTakenCount: actionsTaken.length, confirmCalls },
@@ -397,7 +513,8 @@ try {
         sawPublishDiffInPrompt,
         doneTasks: out2.tasks.length,
         summary: out2.summary
-      }
+      },
+      scenario3: { permissionPaused: true, batchAbortedOnFail: true, stopPreventedFirstAction: true }
     }, null, 2));
   } finally {
     xhsSrv.close();

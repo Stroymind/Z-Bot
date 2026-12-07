@@ -146,7 +146,8 @@ class ScopedCredentialVault:
         self.redactor = redactor or SecretRedactor()
         key_file = self.db_path.with_suffix(".vault.key")
         try:
-            fd = os.open(str(key_file), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            open_flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+            fd = os.open(str(key_file), open_flags, 0o600)
             try:
                 master_key = os.urandom(32)
                 os.write(fd, master_key)

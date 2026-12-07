@@ -1,0 +1,27 @@
+{
+  "name": "zone-reader-core",
+  "version": "5.4.2",
+  "protocol": "zone-reader-bridge/1.0",
+  "mcpEntry": "mcp/zone-reader-mcp.mjs",
+  "skillEntry": "reader-plugin/SKILL.md",
+  "toolsSchema": "reader-plugin/mcp-tools.json",
+  "modules": [
+    "ai.js",
+    "app-config.js",
+    "bilingual.js",
+    "book-finder.js",
+    "command.js",
+    "cosmos.js",
+    "db.js",
+    "engines.js",
+    "epub-repair.js",
+    "formats.js",
+    "i18n.js",
+    "importer.js",
+    "knowledge.js",
+    "reader-bridge.js",
+    "settings.js",
+    "stacks.js",
+    "workspace.js"
+  ]
+}

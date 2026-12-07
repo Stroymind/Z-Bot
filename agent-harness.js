@@ -170,6 +170,27 @@ export function parseAgentToolCall(raw = '') {
   }
 }
 
+function canonicalizeArg(val) {
+  if (val == null) return '';
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      try { return canonicalizeArg(JSON.parse(trimmed)); } catch {}
+    }
+    return trimmed;
+  }
+  if (typeof val !== 'object') return JSON.stringify(val);
+  if (Array.isArray(val)) return '[' + val.map(canonicalizeArg).join(',') + ']';
+  const keys = Object.keys(val).sort();
+  return '{' + keys.map(k => `${JSON.stringify(k)}:${canonicalizeArg(val[k])}`).join(',') + '}';
+}
+
+function makeAbortError(signal) {
+  const err = new Error(String(signal?.reason || 'Aborted'));
+  err.name = 'AbortError';
+  return err;
+}
+
 export async function runAutonomousTurn({
   cfg,
   systemPrompt = '',
@@ -209,6 +230,7 @@ export async function runAutonomousTurn({
   };
 
   for (let turn = 0; turn < maxSteps; turn++) {
+    if (signal?.aborted) throw makeAbortError(signal);
     const stepLabel = turn === 0 ? 'Thinking…' : 'Observing…';
     onStatus?.(stepLabel);
 
@@ -233,6 +255,7 @@ export async function runAutonomousTurn({
       }
     });
 
+    if (signal?.aborted) throw makeAbortError(signal);
     const parsed = toolMap.size ? parseAgentToolCall(rawAns) : null;
     if (!parsed || !toolMap.has(parsed.tool)) {
       const cleanReply = stripMarkup(rawAns);
@@ -255,9 +278,11 @@ export async function runAutonomousTurn({
     }
 
     const toolDef = toolMap.get(parsed.tool);
-    const sig = `${parsed.tool}::${parsed.arg}`;
+    const sig = `${parsed.tool}::${canonicalizeArg(parsed.args ?? parsed.arg)}`;
     const prevCount = seenCalls.get(sig) || 0;
     seenCalls.set(sig, prevCount + 1);
+
+    if (signal?.aborted) throw makeAbortError(signal);
 
     const displayLabel = typeof toolDef.formatLabel === 'function'
       ? toolDef.formatLabel(parsed.arg, parsed.args)
@@ -286,7 +311,8 @@ export async function runAutonomousTurn({
         ok = false;
         obs = `Duplicate call blocked: you already ran ${parsed.tool}(${parsed.arg}). Stop repeating this action, verify whether the goal is already complete, and summarize in Chinese (NO JSON).`;
       } else {
-        const res = await toolDef.run(parsed.arg, parsed.args || {}, { tasks, memo: workingMemo });
+        if (signal?.aborted) throw makeAbortError(signal);
+        const res = await toolDef.run(parsed.arg, parsed.args || {}, { tasks, memo: workingMemo, signal });
         if (res && typeof res === 'object' && typeof res.__directReply === 'string' && res.__directReply.trim()) {
           directReply = res.__directReply.trim();
           obs = res.observation || directReply;
@@ -309,8 +335,8 @@ export async function runAutonomousTurn({
     if (!ok) consecutiveFailures++;
     else consecutiveFailures = 0;
 
-    // Only short-circuit with directReply when the macro workflow has NO remaining pending tasks!
-    const hasPendingMacroTasks = tasks.some(t => t.status === 'pending');
+    // Only short-circuit with directReply when the macro workflow has NO remaining pending/in_progress tasks!
+    const hasPendingMacroTasks = tasks.some(t => t.status === 'pending' || t.status === 'in_progress');
     if (directReply && !hasPendingMacroTasks) {
       const cleanDirect = stripMarkup(directReply);
       if (cleanDirect) onDelta?.(cleanDirect, cleanDirect);

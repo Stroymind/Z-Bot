@@ -1,0 +1,90 @@
+{
+  "protocolVersion": "2024-11-05",
+  "bridgeProtocol": "zone-reader-bridge/1.0",
+  "mcpTools": [
+    {
+      "name": "reader_list_library",
+      "description": "List books imported into the portable Zone Reader vault alongside chapter counts and character lengths.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": { "type": "number", "description": "Maximum number of books to return (default 50)." }
+        }
+      }
+    },
+    {
+      "name": "reader_import_document",
+      "description": "Import a local .txt, .md, .html, or .epub file from ZONE_READER_DIR / ZONE_READER_ALLOW_IMPORT_ROOTS (or inline Markdown { title, content }) into the local reader vault.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": { "type": "string", "description": "Optional non-symlink file path under ZONE_READER_DIR or ZONE_READER_ALLOW_IMPORT_ROOTS." },
+          "title": { "type": "string", "description": "Optional book title when importing raw text or overriding filename." },
+          "content": { "type": "string", "description": "Raw Markdown content when importing inline without a file path." }
+        }
+      }
+    },
+    {
+      "name": "reader_read_excerpt",
+      "description": "Read a text window or chapter outline from an imported book by bookId.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bookId": { "type": "string" },
+          "offset": { "type": "number", "description": "Character offset (default 0)." },
+          "length": { "type": "number", "description": "Character window length (default 4000, max 20000)." }
+        },
+        "required": ["bookId"]
+      }
+    },
+    {
+      "name": "reader_search_notes",
+      "description": "Search local reading highlights and Markdown notes by keyword, tag, or bookId.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": { "type": "string" },
+          "tag": { "type": "string" },
+          "bookId": { "type": "string" },
+          "limit": { "type": "number" }
+        }
+      }
+    },
+    {
+      "name": "reader_create_note",
+      "description": "Create an Obsidian-compatible Markdown note with optional quote, tags, bookId, and [[wikilinks]].",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": { "type": "string" },
+          "body": { "type": "string" },
+          "quote": { "type": "string" },
+          "tags": { "type": "array", "items": { "type": "string" } },
+          "bookId": { "type": "string" },
+          "bookTitle": { "type": "string" }
+        },
+        "required": ["title", "body"]
+      }
+    },
+    {
+      "name": "reader_get_graph",
+      "description": "Return the Cosmos second-brain graph (nodes plus explicit [[wikilink]] and shared-tag edges).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "reader_export_obsidian",
+      "description": "Export filtered or all Markdown notes to a named folder under ZONE_READER_DIR/exports/.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "folder": { "type": "string", "description": "Target subfolder name under exports/ (default ObsidianVault)." },
+          "tag": { "type": "string" },
+          "bookId": { "type": "string" }
+        }
+      }
+    }
+  ]
+}

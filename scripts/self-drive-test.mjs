@@ -40,12 +40,19 @@ assert.equal(dDup.stopReason, 'duplicate');
 const d2 = ctrl.validateNextDispatch({ botId: 'b1', message: '再执行B并确认完成' });
 assert.equal(d2.ok, true);
 assert.equal(d2.dispatch.round, 2);
+assert.equal(d2.dispatch.maxRounds, 2, 'Omitted maxRounds on follow-up round must preserve initial explicit maxRounds');
 
 const dCap = ctrl.validateNextDispatch({ botId: 'b1', message: '再做第3步' });
 assert.equal(dCap.ok, false);
 assert.equal(dCap.stopReason, 'max_rounds');
 
+const genBeforeStop = ctrl.getGeneration();
 assert.equal(ctrl.stop('user stop'), true);
+assert.equal(ctrl.getSession(), null);
+
+const lateRestart = ctrl.validateNextDispatch({ botId: 'b1', expectedGeneration: genBeforeStop, message: '迟到的自主续接' });
+assert.equal(lateRestart.ok, false);
+assert.equal(lateRestart.stopReason, 'aborted', 'Late async dispatch from stopped generation must never restart session');
 assert.equal(ctrl.getSession(), null);
 
 // Hard clamp check (> HARD_MAX_SELF_ROUNDS)
