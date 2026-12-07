@@ -1,6 +1,7 @@
 package io.github.stroymind.myreader;
 
 import android.accessibilityservice.AccessibilityService;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.provider.Settings;
 import com.getcapacitor.JSArray;
@@ -27,11 +28,10 @@ public class ZonePhoneUsePlugin extends Plugin {
                 Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
             );
             if (enabledServices == null || enabledServices.isEmpty()) return false;
-            String pkg = getContext().getPackageName();
-            String cls = ZonePhoneUseService.class.getName();
-            String shortCls = ZonePhoneUseService.class.getSimpleName();
+            ComponentName expected = new ComponentName(getContext().getPackageName(), ZonePhoneUseService.class.getName());
             for (String entry : enabledServices.split(":")) {
-                if (entry.contains(pkg) && (entry.contains(cls) || entry.endsWith("/." + shortCls) || entry.endsWith("/" + shortCls))) {
+                ComponentName parsed = ComponentName.unflattenFromString(entry.trim());
+                if (expected.equals(parsed)) {
                     return true;
                 }
             }

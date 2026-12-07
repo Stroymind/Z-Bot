@@ -169,7 +169,7 @@ _WEB_ALLOWED_FILES = {
     "task-engine.js", "runtime-client.js", "device-runtime.js", "accounts.js", "ai-accounts-ui.js", "app-config.js",
     "bots.js", "bot-importer.js", "connectors.js", "memory.js", "sync.js", "importer.js",
     "settings.js", "bilingual.js", "epub-repair.js", "knowledge.js",
-    "ai.js", "workspace.js", "stacks.js", "cosmos.js", "command.js",
+    "ai.js", "workspace.js", "stacks.js", "cosmos.js", "command.js", "reader-bridge.js",
     "sw.js", "manifest.webmanifest",
 }
 _WEB_ALLOWED_DIRS = ("fonts", "icons", "vendor")

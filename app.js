@@ -27,6 +27,7 @@ import { backfillFromBooks, createNote, deleteBookBundle, listNotes, parseTags, 
 import { addToStack, createStack, defaultStackName, dissolveStack, getStack, listStacks, reconcileStacks, removeFromStacks, renameStack, setStackCollapsed } from './stacks.js';
 import { createDecisionNote, dismissAssistant, exploreCosmos, exportOutline, fitGraph, focusGraphNeighborhood, focusStarByQuery, getGraphMood, getGraphTilt, initWorkspace, linkFocusedStarTo, openAiSettingsDialog, openAssistant, refreshWorkspace, searchGraph, setGraphMood, setGraphSearch, setGraphTilt, setKnowledgeFind, showPane, workspaceHandleBack, zoomGraph } from './workspace.js';
 import { createCommandController, fuzzyScore, parseNaturalCommands, speechSupported } from './command.js';
+import { initReaderBridge } from './reader-bridge.js';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = './vendor/pdf.worker.min.mjs';
 const $ = s => document.querySelector(s);
@@ -3479,6 +3480,13 @@ applyBodyTheme();
 initWorkspace({
   toast, copyText, cycleAppearance, confirm: confirmSheet,
   openPassage: (bookId, passageId) => openPassageById(bookId, passageId),
+  getActiveAssistant: () => {
+    const b = getActiveBot();
+    return b ? { name: b.name, avatarHtml: renderBotSvg(b.shape, b.accent, b.id) } : { name: 'Zone', avatarHtml: '' };
+  },
+  onAssistantMood: (svg, mood) => triggerBotMood(svg, mood),
+  openAiSettings: () => openAccountsSheet(),
+  saveToMemory: (text, meta) => importMemoryText(text, meta),
   onHighlightsChanged(bookId) {
     if (cur?.id !== bookId) return;
     db.get('books', bookId).then(fresh => {
@@ -7055,7 +7063,7 @@ async function animateAndDispatchSelfMessage({ bot, dispatch, session }) {
   });
 }
 
-function buildAgentToolsForBot({ bot, botCfg, liveDraft, paintLiveDraft, installedApps = [], onScheduleSelfMessage = null, rootGoal = '', signal = null }) {
+function buildAgentToolsForBot({ bot, botCfg, liveDraft, paintLiveDraft, installedApps = [], onScheduleSelfMessage = null, rootGoal = '', signal = null, expectedGeneration = null }) {
   const tools = [
     {
       name: 'list_plugins_and_status',
@@ -7310,7 +7318,8 @@ function buildAgentToolsForBot({ bot, botCfg, liveDraft, paintLiveDraft, install
           message,
           doneCriteria,
           maxRounds,
-          delaySec
+          delaySec,
+          expectedGeneration
         });
         if (!check.ok) {
           return check.reason;
@@ -7482,6 +7491,7 @@ async function chatWithActiveBot(text, attachments = [], opts = {}) {
 
   let spokeOnce = false;
   let pendingSelfCheck = null;
+  const turnGen = selfDrive.getGeneration();
   const activeSignal = selfCtx?.session?.abortController?.signal || null;
   try {
     const [memoryCtx, allBooks, allNotes, phoneUseSt, installedApps] = await Promise.all([
@@ -7597,7 +7607,8 @@ async function chatWithActiveBot(text, attachments = [], opts = {}) {
         installedApps,
         onScheduleSelfMessage: chk => { pendingSelfCheck = chk; },
         rootGoal,
-        signal: activeSignal
+        signal: activeSignal,
+        expectedGeneration: turnGen
       });
       const toolsPrompt = buildToolsInstruction(agentTools);
       const skillBlocks = [
@@ -7749,11 +7760,13 @@ async function chatWithActiveBot(text, attachments = [], opts = {}) {
         at: Date.now()
       });
     }
-    if (selfCtx) {
+    if (selfCtx && selfDrive.getGeneration() === turnGen) {
       selfDrive.recordRoundResult(bot.id, parsed.text || ans);
     }
-    const nextSelfDispatch = pendingSelfCheck && !pendingSelfCheck.session.aborted ? pendingSelfCheck : null;
-    if (!nextSelfDispatch && selfCtx && !selfCtx.session.aborted) {
+    const nextSelfDispatch = (pendingSelfCheck && !pendingSelfCheck.session.aborted && selfDrive.getGeneration() === turnGen)
+      ? pendingSelfCheck
+      : null;
+    if (!nextSelfDispatch && selfCtx && !selfCtx.session.aborted && selfDrive.getGeneration() === turnGen) {
       selfDrive.finish('done');
       haptic('success');
       thread.messages.push({
@@ -7768,6 +7781,7 @@ async function chatWithActiveBot(text, attachments = [], opts = {}) {
     setChatAvatarState(bot.id, 'brief_success', 1500);
     if (nextSelfDispatch) {
       setTimeout(() => {
+        if (nextSelfDispatch.session.aborted || selfDrive.getGeneration() !== turnGen) return;
         animateAndDispatchSelfMessage({
           bot,
           dispatch: nextSelfDispatch.dispatch,
@@ -8754,3 +8768,23 @@ const botOs = {
 };
 
 window.__app = { db, openBook, closeBook, importFiles, importBlob, importArticleUrl, handleBack, openDeepLink, openMicroApp, closeMicroApp, isMicroAppOpen, pinToDesktop, postChatCard, requestChatConfirm, openBotConversation, openGroupConversation, openBotReaderSheet, relayBotToBotMessage, buildSecondBrainContext, dockToRightEdge, undockFromRightEdge, shareReadingItem, startInlineStackRename, mergeShelfTargets, toggleStack, markNewlyImported, runAutomationItem, deliverNewsPushInChat, openProfileSheet, getCloudSession, syncNow: () => syncNow({ apiBase: getCloudApi(), onApplied: reloadFromCloudSync }), get engine() { return engine; }, renderLibrary, stacks: { list: listStacks }, runCommand: text => command.run(text), openCommand: opts => command.openBar(opts), openPeek: openBookPeek, closePeek: closeBookPeek, openAuthGate, getAuthUser, getOpdsUrl, setOpdsUrl, botOs, selfDrive, EYE_STYLES, triggerBotBlink, triggerBotGaze, isHapticsEnabled, setHapticsEnabled };
+
+initReaderBridge({
+  openBook,
+  importBlob,
+  importArticleUrl,
+  exportOutline,
+  renderLibrary,
+  refreshWorkspace,
+  runCommand: text => command.run(text),
+  setEink: enabled => {
+    settings.eink = !!enabled;
+    saveSettings();
+    applyBodyTheme();
+    engine?.applySettings?.();
+    return settings.eink;
+  },
+  getReadingContext: () => cur
+    ? { id: cur.id, title: cur.title || '', author: cur.author || '', type: cur.type || '', progress: Number(cur.progress || 0), pane: currentPane() }
+    : { pane: currentPane() }
+});

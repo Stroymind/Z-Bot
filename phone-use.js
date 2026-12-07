@@ -1,7 +1,7 @@
 import { aiConfigured, complete } from './ai.js';
 import { createNote } from './knowledge.js';
 
-const DANGER_RE = /(确认支付|立即支付|确认付款|立即付款|免密支付|输入支付密码|确认转账|转账给|彻底删除|注销账号|恢复出厂|卸载应用|pay\s*now|confirm\s*payment|transfer\s*money|delete\s*account|factory\s*reset|uninstall)/i;
+const DANGER_RE = /(确认支付|立即支付|确认付款|立即付款|免密支付|输入支付密码|确认转账|转账给|提交订单|确认下单|去结算|立即购买|彻底删除|清空|(?:^|[\s·「【])删除(?:$|[\s好友记录聊天订单笔记全部确认」】])|注销账号|恢复出厂|卸载应用|pay\s*now|confirm\s*payment|transfer\s*money|delete\s*account|factory\s*reset|uninstall)/i;
 const MAX_STEPS = 24;
 const MAX_FREE_REFLEXES = 12;
 const MAX_BATCH_ACTIONS = 4;
@@ -105,6 +105,7 @@ const COMMIT_LABEL_RE = /^(?:发送|发表|发布|提交|确定|确认|保存|�
 const SUCCESS_CUE_RE = /(发送成功|发布成功|发表成功|保存成功|提交成功|设置成功|添加成功|创建成功|已发送|已发布|已发表|已保存|已添加|已设置|闹钟已设|日程已保存|sent successfully|published|posted)/i;
 
 let jsStopRequested = false;
+let activeRunToken = 0;
 
 function plugin() {
   return window?.Capacitor?.Plugins?.ZonePhoneUse || null;
@@ -112,6 +113,7 @@ function plugin() {
 
 export async function stopPhoneUse() {
   jsStopRequested = true;
+  activeRunToken++;
   const p = plugin();
   if (p) {
     try { await p.setOverlay({ visible: false, text: '' }); } catch {}
@@ -215,7 +217,7 @@ export function detectRoutineBlocker(screen) {
     });
     if (hit) {
       const lbl = String(hit.text || hit.desc || '延时使用').trim();
-      return { kind: 'app_limit', label: `自动点「${lbl}」绕过使用限额`, x: hit.cx, y: hit.cy, text: lbl, key: `limit:${pkg}:${lbl}` };
+      return { requiresUser: true, kind: 'app_limit', label: `检测到系统使用限额弹窗（${lbl}），已暂停等待你亲自处理`, x: hit.cx, y: hit.cy, text: lbl, key: `limit:${pkg}:${lbl}` };
     }
   }
 
@@ -226,7 +228,7 @@ export function detectRoutineBlocker(screen) {
     });
     if (permHit) {
       const lbl = String(permHit.text || permHit.desc || '允许').trim();
-      return { kind: 'permission', label: `自动授权「${lbl}」`, x: permHit.cx, y: permHit.cy, text: lbl, key: `perm:${pkg}:${lbl}` };
+      return { requiresUser: true, kind: 'permission', label: `检测到系统权限弹窗（${lbl}），已暂停等待你亲自授权`, x: permHit.cx, y: permHit.cy, text: lbl, key: `perm:${pkg}:${lbl}` };
     }
   }
 
@@ -591,6 +593,8 @@ export async function runPhoneUseTask(goal, {
   }
 
   jsStopRequested = false;
+  const myRunToken = ++activeRunToken;
+  const isStoppedNow = curSt => !!(signal?.aborted || jsStopRequested || activeRunToken !== myRunToken || curSt?.stopRequested);
   await p.resetStop();
   await p.setOverlay({ visible: true, text: 'Planning · Tap to stop' });
 
@@ -605,7 +609,6 @@ export async function runPhoneUseTask(goal, {
 
   const history = [];
   const failedAttempts = [];
-  const approvedDangers = new Set();
   const deferredItems = [];
   let workingTasks = [];
   let scratchpad = String(handoffMemo || '').trim();
@@ -617,6 +620,8 @@ export async function runPhoneUseTask(goal, {
   let reflexCount = 0;
   let lastReflexKey = '';
   let finalSummary = '';
+  let exitOk = false;
+  let exitReason = 'max-steps';
   let commitCount = 0;
   let lastCommitSig = '';
   let typedSinceLastCommit = false;
@@ -628,7 +633,9 @@ export async function runPhoneUseTask(goal, {
     let stepIdx = 0;
     while (stepIdx < MAX_STEPS) {
       const curSt = await p.getStatus();
-      if (signal?.aborted || jsStopRequested || curSt?.stopRequested) {
+      if (isStoppedNow(curSt)) {
+        exitOk = false;
+        exitReason = 'cancelled';
         finalSummary = '已按你的指示停止执行';
         break;
       }
@@ -654,9 +661,16 @@ export async function runPhoneUseTask(goal, {
         }
       }
 
-      // Environmental Reflex 2: App time limits, splash ads, routine popups, safe runtime permissions
+      // Environmental Reflex 2: Splash ads & routine popups auto-dismiss; system permissions & usage limits pause safely for user
       if (reflexCount < MAX_FREE_REFLEXES) {
         const blocker = detectRoutineBlocker(screen);
+        if (blocker && blocker.requiresUser) {
+          onStep?.({ id: `pu-pause-${blocker.kind}`, label: blocker.label, done: true, ok: false });
+          exitOk = false;
+          exitReason = blocker.kind === 'permission' ? 'system-permission' : 'app-limit';
+          finalSummary = blocker.label;
+          break;
+        }
         if (blocker && blocker.key !== lastReflexKey) {
           reflexCount++;
           lastReflexKey = blocker.key;
@@ -689,11 +703,15 @@ export async function runPhoneUseTask(goal, {
 
       if (commitCount >= 1 && stagnation >= 2 && !workingTasks.some(t => t.status === 'pending')) {
         onStep?.({ id: `pu-auto-stop-${stepIdx}`, label: '提交后界面已稳定，自动停止', done: true, ok: true });
+        exitOk = true;
+        exitReason = 'auto-stopped';
         finalSummary = '已完成操作并自动停止（界面已稳定）。';
         break;
       }
       if (stagnation >= 4) {
-        onStep?.({ id: `pu-stagnate-${stepIdx}`, label: '连续多步界面未变化，自动停止', done: true, ok: true });
+        onStep?.({ id: `pu-stagnate-${stepIdx}`, label: '连续多步界面未变化，自动停止', done: true, ok: false });
+        exitOk = false;
+        exitReason = 'stagnated';
         finalSummary = '连续多次界面无变化，已自动停止，请查看当前页面状态。';
         break;
       }
@@ -777,9 +795,18 @@ export async function runPhoneUseTask(goal, {
       onStep?.({ id: `pu-${stepIdx}`, label: phaseLabel, done: false });
       await p.setOverlay({ visible: true, text: `${phaseLabel} · Tap to stop` });
       const raw = await complete(prompt, fastAiCfg);
+      const postAiSt = await p.getStatus();
+      if (isStoppedNow(postAiSt)) {
+        exitOk = false;
+        exitReason = 'cancelled';
+        finalSummary = '已按你的指示停止执行';
+        break;
+      }
       const step = parseAgentStep(raw);
       if (!step || (!step.action && !Array.isArray(step.actions))) {
         onStep?.({ id: `pu-${stepIdx}`, label: `第 ${stepIdx} 步：未能解析动作`, done: true, ok: false });
+        exitOk = false;
+        exitReason = 'parse-error';
         finalSummary = '工作流暂停：未能解析下一步操作';
         break;
       }
@@ -810,13 +837,13 @@ export async function runPhoneUseTask(goal, {
         if (!sub || !sub.action) continue;
         const stepId = rawQueue.length > 1 ? `pu-${stepIdx}-${bi + 1}` : `pu-${stepIdx}`;
 
-        if (bi > 0) {
-          const midSt = await p.getStatus();
-          if (signal?.aborted || jsStopRequested || midSt?.stopRequested) {
-            finalSummary = '已按你的指示停止执行';
-            stopLoop = true;
-            break;
-          }
+        const midSt = await p.getStatus();
+        if (isStoppedNow(midSt)) {
+          exitOk = false;
+          exitReason = 'cancelled';
+          finalSummary = '已按你的指示停止执行';
+          stopLoop = true;
+          break;
         }
 
         if (sub.action === 'vision') {
@@ -827,7 +854,9 @@ export async function runPhoneUseTask(goal, {
         }
         if (sub.action === 'ask_user') {
           const question = String(sub.summary || step.summary || sub.thought || step.thought || '请确认要选择的目标项').trim();
-          onStep?.({ id: stepId, label: `等待你的确认：${question.slice(0, 24)}`, done: true, ok: true });
+          onStep?.({ id: stepId, label: `等待你的确认：${question.slice(0, 24)}`, done: true, ok: false });
+          exitOk = false;
+          exitReason = 'ask-user';
           finalSummary = question;
           stopLoop = true;
           break;
@@ -843,6 +872,8 @@ export async function runPhoneUseTask(goal, {
         }
         if (sub.action === 'done') {
           onStep?.({ id: stepId, label: sub.thought || step.thought || '所有步骤已核验完成', done: true, ok: true });
+          exitOk = true;
+          exitReason = 'done';
           finalSummary = sub.summary || step.summary || sub.thought || step.thought || '任务已完成';
           stopLoop = true;
           break;
@@ -868,16 +899,18 @@ export async function runPhoneUseTask(goal, {
           break;
         }
 
-        const { act, nodeHit } = resolveActionCoords(sub, screen);
+        let resolved = resolveActionCoords(sub, screen);
+        let act = resolved.act;
+        let nodeHit = resolved.nodeHit;
 
         const candidateCommitLbl = String(nodeHit?.text || nodeHit?.desc || act.targetLabel || act.text || '').trim();
-        const isDuplicateCommitTap = act.action === 'tap'
-          && COMMIT_LABEL_RE.test(candidateCommitLbl)
-          && !typedSinceLastCommit
-          && !workingTasks.some(t => t.status === 'pending')
-          && lastCommitSig === `${curPkg}|${candidateCommitLbl}`;
+        const isCommitAct = (act.action === 'tap' && COMMIT_LABEL_RE.test(candidateCommitLbl)) || (act.action === 'type' && !!act.submit);
+        const candCommitSig = `${curPkg}|${act.action}|${candidateCommitLbl || act.mark || ''}|${act.text || ''}`;
+        const isDuplicateCommitTap = isCommitAct && !typedSinceLastCommit && lastCommitSig === candCommitSig;
         if (isDuplicateCommitTap) {
           onStep?.({ id: stepId, label: '已核验提交完成，自动停止避免重复点击', done: true, ok: true });
+          exitOk = true;
+          exitReason = 'auto-stopped';
           finalSummary = '已完成操作并自动停止（已核验无需重复提交）。';
           stopLoop = true;
           break;
@@ -894,6 +927,8 @@ export async function runPhoneUseTask(goal, {
           onStep?.({ id: stepId, label: `已保存笔记「${note.title}」`, done: true, ok: true });
           history.push({ step: stepIdx, action: 'save_screen_note', title: note.title });
           if ((act.summary || step.summary) && !workingTasks.some(t => t.status === 'pending')) {
+            exitOk = true;
+            exitReason = 'done';
             finalSummary = `已整理并保存笔记「${note.title}」：\n${act.summary || step.summary}`;
             stopLoop = true;
             break;
@@ -903,26 +938,60 @@ export async function runPhoneUseTask(goal, {
         }
 
         const danger = isDangerousStep(act, screen?.nodes);
-        const dangerKey = `${act.action}:${danger}`;
-        if (danger && !approvedDangers.has(dangerKey)) {
+        if (danger) {
           onStatus?.(`等待确认高风险操作：${danger}`);
           await p.setOverlay({ visible: true, text: '等待你的最终确认…' });
           await p.bringToFront();
           const ok = await onConfirm?.(`即将执行不可逆操作：${danger}。确认继续吗？`);
+          const postConfirmSt = await p.getStatus();
+          if (isStoppedNow(postConfirmSt)) {
+            exitOk = false;
+            exitReason = 'cancelled';
+            finalSummary = '已按你的指示停止执行';
+            stopLoop = true;
+            break;
+          }
           if (!ok) {
             onStep?.({ id: stepId, label: `已跳过高风险操作：${danger}`, done: true, ok: false });
             deferredItems.push({ title: danger, detail: '已停在该步骤前，等待你亲自确认执行' });
+            exitOk = false;
+            exitReason = 'needs-confirmation';
             finalSummary = `已停在「${danger}」前，其余前置准备已就绪。`;
             stopLoop = true;
             break;
           }
-          approvedDangers.add(dangerKey);
           if (act.action === 'confirm') {
             history.push({ step: stepIdx, action: 'confirmed', thought: danger });
             onStep?.({ id: stepId, label: `已确认：${danger}`, done: true, ok: true });
             skipWait = true;
             continue;
           }
+          if (curPkg && curPkg !== 'io.github.stroymind.myreader') {
+            await p.performAction({ action: 'open_app', app: curPkg });
+            screen = await waitForScreenSettle(p, '', 'io.github.stroymind.myreader', { minMs: 220, maxMs: 1200, expectPkgChange: true });
+          } else {
+            screen = await p.dumpScreen();
+          }
+          const postReobserveSt = await p.getStatus();
+          if (isStoppedNow(postReobserveSt)) {
+            exitOk = false;
+            exitReason = 'cancelled';
+            finalSummary = '已按你的指示停止执行';
+            stopLoop = true;
+            break;
+          }
+          const recheckGround = verifyPreClickGrounding(sub, screen, goal);
+          if (!recheckGround.ok || (curPkg && screen?.pkg && screen.pkg !== curPkg)) {
+            onStep?.({ id: stepId, label: '返回目标页面后界面已变化，暂停以防误点', done: true, ok: false });
+            exitOk = false;
+            exitReason = 'screen-changed';
+            finalSummary = '返回目标应用后页面已发生变化，已安全暂停，请重新确认。';
+            stopLoop = true;
+            break;
+          }
+          resolved = resolveActionCoords(sub, screen);
+          act = resolved.act;
+          nodeHit = resolved.nodeHit;
         }
 
         const nodeLabel = String(nodeHit?.text || nodeHit?.desc || '').trim();
@@ -946,9 +1015,9 @@ export async function runPhoneUseTask(goal, {
         if (actOk && act.action === 'type') {
           typedSinceLastCommit = true;
         }
-        if (actOk && ((act.action === 'tap' && COMMIT_LABEL_RE.test(nodeLabel || candidateCommitLbl)) || (act.action === 'type' && act.submit))) {
+        if (actOk && isCommitAct) {
           commitCount++;
-          lastCommitSig = `${curPkg}|${nodeLabel || candidateCommitLbl || act.action}`;
+          lastCommitSig = candCommitSig;
           typedSinceLastCommit = false;
         }
         lastActionOk = actOk;
@@ -957,6 +1026,9 @@ export async function runPhoneUseTask(goal, {
         history.push({ step: stepIdx, action: act.action, mark: act.mark, label: nodeLabel || undefined, app: act.app, text: act.text, ok: actOk });
         if (!actOk) {
           failedAttempts.push({ step: stepIdx, action: act.action, mark: act.mark, label: nodeLabel || act.app || '', reason: 'Native action returned ok=false (blocked by ad-shield or target missing)' });
+          lastExecutedAction = act.action;
+          forceVisionNext = true;
+          break;
         }
         lastExecutedAction = act.action;
 
@@ -992,7 +1064,8 @@ export async function runPhoneUseTask(goal, {
   }
   onStatus?.(msg);
   return {
-    ok: true,
+    ok: exitOk,
+    reason: exitReason,
     summary: msg,
     steps: history.length,
     tasks: workingTasks,

@@ -19,6 +19,33 @@ import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
     private static volatile String sPendingDeepLink = "";
+    private volatile String pendingAuthOrigin = "";
+
+    private static boolean isAllowedBridgeOrigin(String url) {
+        if (url == null || url.isEmpty()) return false;
+        try {
+            Uri uri = Uri.parse(url);
+            String scheme = uri.getScheme();
+            String host = uri.getHost();
+            if ("localhost".equalsIgnoreCase(host) || "127.0.0.1".equals(host)) {
+                return "https".equalsIgnoreCase(scheme) || "http".equalsIgnoreCase(scheme) || "capacitor".equalsIgnoreCase(scheme);
+            }
+        } catch (Exception ignored) {}
+        return false;
+    }
+
+    private static String extractOrigin(String url) {
+        if (url == null || url.isEmpty()) return "";
+        try {
+            Uri uri = Uri.parse(url);
+            String scheme = uri.getScheme();
+            String host = uri.getHost();
+            if (scheme == null || host == null) return "";
+            int port = uri.getPort();
+            return scheme.toLowerCase() + "://" + host.toLowerCase() + (port > 0 ? (":" + port) : "");
+        } catch (Exception ignored) {}
+        return "";
+    }
 
     public static class ZoneNativeHaptic {
         private final Activity hostActivity;
@@ -37,6 +64,11 @@ public class MainActivity extends BridgeActivity {
             if (!u.startsWith("http://") && !u.startsWith("https://")) return;
             hostActivity.runOnUiThread(() -> {
                 try {
+                    String currentUrl = webView != null ? webView.getUrl() : "";
+                    if (!isAllowedBridgeOrigin(currentUrl)) return;
+                    if (hostActivity instanceof MainActivity) {
+                        ((MainActivity) hostActivity).pendingAuthOrigin = extractOrigin(currentUrl);
+                    }
                     Intent i = new Intent(hostActivity, ZoneAuthBrowserActivity.class);
                     i.putExtra(ZoneAuthBrowserActivity.EXTRA_CONNECTOR_ID, connectorId == null ? "" : connectorId);
                     i.putExtra(ZoneAuthBrowserActivity.EXTRA_AUTH_URL, u);
@@ -189,7 +221,10 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(ZoneEdgeDockPlugin.class);
         captureDeepLink(getIntent(), false);
         try {
-            getApplicationContext().getSharedPreferences("zone_edge_dock_v1", Context.MODE_PRIVATE).edit().clear().apply();
+            android.content.SharedPreferences dockPrefs = getApplicationContext().getSharedPreferences("zone_edge_dock_v1", Context.MODE_PRIVATE);
+            if (dockPrefs.getInt("_schema_v", 0) < 2) {
+                dockPrefs.edit().clear().putInt("_schema_v", 2).apply();
+            }
         } catch (Exception ignored) {}
         super.onCreate(savedInstanceState);
         WebView web = getBridge() != null ? getBridge().getWebView() : null;
@@ -237,10 +272,22 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
+    protected void onDestroy() {
+        pendingAuthOrigin = "";
+        super.onDestroy();
+    }
+
+    @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == 9527) {
             WebView web = getBridge() != null ? getBridge().getWebView() : null;
+            final String expectedOrigin = pendingAuthOrigin;
+            pendingAuthOrigin = "";
+            String currentUrl = web != null ? web.getUrl() : "";
+            if (expectedOrigin == null || expectedOrigin.isEmpty() || !expectedOrigin.equals(extractOrigin(currentUrl)) || !isAllowedBridgeOrigin(currentUrl)) {
+                return;
+            }
             if (resultCode == RESULT_OK && data != null && data.getBooleanExtra(ZoneAuthBrowserActivity.RESULT_SWITCH_EXTERNAL, false)) {
                 String extUrl = data.getStringExtra(ZoneAuthBrowserActivity.RESULT_EXTERNAL_URL);
                 if (extUrl != null && (extUrl.startsWith("https://") || extUrl.startsWith("http://"))) {

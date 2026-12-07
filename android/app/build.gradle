@@ -19,10 +19,14 @@ android {
     }
     signingConfigs {
         release {
-            storeFile file('shufang-release.keystore')
-            storePassword 'shufang-public-sideload'
-            keyAlias 'shufang'
-            keyPassword 'shufang-public-sideload'
+            def envStore = System.getenv("ZBOT_KEYSTORE_FILE")
+            def envStorePass = System.getenv("ZBOT_KEYSTORE_PASSWORD")
+            def envAlias = System.getenv("ZBOT_KEY_ALIAS")
+            def envKeyPass = System.getenv("ZBOT_KEY_PASSWORD")
+            storeFile file(envStore ? envStore : 'shufang-release.keystore')
+            storePassword envStorePass ? envStorePass : 'shufang-public-sideload'
+            keyAlias envAlias ? envAlias : 'shufang'
+            keyPassword envKeyPass ? envKeyPass : 'shufang-public-sideload'
         }
     }
     buildTypes {

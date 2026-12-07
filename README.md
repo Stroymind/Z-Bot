@@ -10,14 +10,14 @@
 
 ## 核心特性
 
-### 1. 独立阅读器插件（`Zbot-Reader-Plugin`）
-- **全格式本地解析与离线存储**：原生支持 `EPUB`（含 `EPUB2/3` 修复与国标编码）、`PDF`、`TXT`、`Markdown`、`DOCX`、`MOBI/AZW3`、`SRT/VTT` 字幕及图片画册；书库、阅读进度、划线、批注与笔记全部存储在本地设备（IndexedDB + 本地知识图谱），不上传阅读文件。
-- **无边框三层空间与物理手势**：
-  - **流（Stream）**：书库卡片、长按物理拖拽叠堆（Card Stacks）与拖拽到底部删除区；双指捏合两张书卡合堆、双指垂直张合展开/收起卡堆；空白处双指语义缩放在「流 ↔ 知识 ↔ 星海」之间切换。
-  - **知识（Knowledge）**：纯画布无冗余按钮笔记编辑器，支持 `[[双向链接]]`、摘录/批注/问答与 Markdown 大纲导出，支持 PC 本地 `ObsidianVault` 一键写入。
-  - **星海（Cosmos）**：Canvas 印象派星海图谱，随本地时辰变化天色，支持星点邻域聚焦、跳转原文与知识探索。
-- **全域黑白墨水屏模式（`E-Ink`）**：支持一键开关高对比纯黑白无动画渲染，含长按漂浮卡、底部删除热区、弹出窗与合堆提示框的全域灰度高对比适配。
-- **独立指令栏与多模型 AI 解读**：`Ctrl+K` 或底栏上滑唤起指令胶囊，兼容 OpenAI / OpenAI Responses / Anthropic Claude / Gemini / DeepSeek / OpenRouter / 本地 CLI Bridge。
+### 1. 独立通用阅读器插件（`Zone-Reader-Universal` / `Zbot-Reader-Plugin`）
+- **17 模块纯净阅读内核（零平台耦合）**：阅读核心（`workspace.js` / `knowledge.js` / `cosmos.js` / `stacks.js` / `engines.js` / `formats.js` / `command.js` 等 17 个模块，清单见 [reader-core-manifest.json](reader-plugin/reader-core-manifest.json)）完全剥离 Zbot 平台依赖，可直接开源、独立运行或嵌入第三方 AI 宿主。
+- **全格式本地解析与离线存储**：原生支持 `EPUB`（含 `EPUB2/3` 修复与国标编码）、`PDF`、`TXT`、`Markdown`、`DOCX`、`MOBI/AZW3`、`SRT/VTT` 字幕及图片画册；浏览器端书库、进度、划线与笔记均保存在本地 IndexedDB。
+- **通用多 AI / Agent Harness 接入层**：
+  - **Zero-Dep Stdio MCP 服务（[mcp/zone-reader-mcp.mjs](mcp/zone-reader-mcp.mjs)）**：零第三方依赖（`Node >= 18`），直接接入 Claude Code、Codex、DeepSeek Harness、OpenClaw 等 CLI/Agent 框架，提供 7 个工具与安全沙箱 Vault。
+  - **浏览器 `ZoneReaderBridge` SDK（[reader-bridge.js](reader-bridge.js)）**：支持同源 JS 调用与白名单 `origin` + `event.source` 双重校验的 iframe JSON-RPC 2.0，并通过反向 `host/ai_complete` 复用宿主当前 AI 额度（支持会话级授权与撤销）。
+  - **内置国内外直连模型预设（`ai.js`）**：DeepSeek（`deepseek-chat`）、DeepSeek R1（`deepseek-reasoner`）、Kimi / Moonshot、通义千问 Qwen、SiliconFlow、Ollama 本地模型、Grok、OpenAI、Claude、Gemini、OpenRouter。
+- **无边框三层空间与全域墨水屏（`E-Ink`）**：流 / 知识 / 星海三层空间、物理拖拽叠堆、语义缩放、`[[双向链接]]`、Obsidian 导出与黑白墨水屏全域适配。
 
 ### 2. Zbot 智能体平台（`v5.4.2`）
 - **多机器人对等协同与 3D/2D 分离设计**：支持 12 款 3D 毛绒角色与 2D 几何角色独立绑定模型、挂载隔离技能插件与多 Bot 群聊。
@@ -38,6 +38,7 @@
 | `zbot-v5.2` | 2026-11-22 | 12 款 Blender 512px 3D 毛绒形象、原生 Function Calling + SSE 流式、Bot OS |
 | `5.3.x – 5.4.0` | 2026-11-29 ~ 12-03 | 多订阅 OAuth、桌面端 WebView2 舞台、外部 Bot 包（`.zip/.json/.md`）一键导入 |
 | **`zbot-v5.4.2`** | **2026-12-06** | `self_message` 三层自动停止、多行光标修复、线性马达震动、安全加固与墨水屏全域黑白 |
+| **`reader-universal-v1.0.0`** | **2026-12-07** | 阅读内核零耦合拆分、`ZoneReaderBridge` 通用桥接 + 零依赖 Stdio MCP 服务、多轮 Codex 安全与自治专项加固 |
 
 详细变更日志见 [CHANGELOG.md](CHANGELOG.md)。
 
@@ -60,10 +61,13 @@ npm run ai:bridge -- --desktop
 ### 自动化验证
 
 ```bash
-# 前端全流程与手势 / 墨水屏 / 自驱 E2E 测试
+# 前端全流程与手势 / 墨水屏 / 自驱 / 通用多 AI 桥接 E2E 测试
+node scripts/reader-universal-test.mjs
 npm run test:zone
 node scripts/reader-desktop-e2e.mjs
 node scripts/self-drive-test.mjs
+node scripts/phone-use-reflex-test.mjs
+node scripts/oauth-subscriptions-test.mjs
 
 # 后端 Bot OS 与凭据保险库 Python 测试（需 Python 3.11+ 与 pytest）
 cd sichao-server
@@ -76,4 +80,5 @@ PYTHONPATH=. pytest -q
 
 - 书库、阅读记录、划线与模型密钥仅保存于用户本地浏览器 / 设备存储，不经由第三方中转服务器；启用外部 AI 对话时仅在用户主动触发后向所配置接口发送对应上下文。
 - 桌面端本地 Bridge（`scripts/ai-bridge.mjs`）默认执行精确 Origin/Host 校验、静态资产白名单放行、一次性限时 6 位配对码兑换及出站 SSRF 防护。
-- `sichao-server` 与文档说明详见 [CHANGELOG.md](CHANGELOG.md) 与 `docs/decisions/`。
+- Android 正式发布签名支持通过环境变量 `ZBOT_KEYSTORE_FILE`、`ZBOT_KEYSTORE_PASSWORD`、`ZBOT_KEY_ALIAS`、`ZBOT_KEY_PASSWORD` 覆盖；仓库内置的 `shufang-release.keystore` 仅用于公开 sideload CI 构建与个人测试，切勿用于敏感商店正式发行签名。
+- `sichao-server` 与文档说明详见 [CHANGELOG.md](CHANGELOG.md)、[reader-plugin/SKILL.md](reader-plugin/SKILL.md) 与 `docs/decisions/`。
