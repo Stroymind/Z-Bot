@@ -6,20 +6,23 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+  pages: write
+  id-token: write
 
 concurrency:
   group: pages
   cancel-in-progress: false
 
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v6
 
       - name: Stage static web bundle
         run: |
@@ -27,22 +30,25 @@ jobs:
           rsync -a \
             --exclude '.git/' \
             --exclude '.github/' \
+            --exclude '_site/' \
             --exclude 'android/' \
             --exclude 'node_modules/' \
             --exclude 'www/' \
             --exclude 'scripts/' \
             --exclude 'sichao-server/' \
             --exclude 'desktop-host/' \
+            --exclude 'computer-use-bridge/' \
+            --exclude 'miniprogram/' \
             --exclude 'tools/' \
             --exclude 'research/' \
             --exclude 'docs/' \
             --exclude 'skills/' \
             --exclude 'test-results/' \
             --exclude 'mcp/' \
-            --exclude 'reader-plugin/' \
             --exclude 'package.json' \
             --exclude 'package-lock.json' \
             --exclude 'capacitor.config.json' \
+            --exclude 'render.yaml' \
             ./ _site/
           touch _site/.nojekyll
           test -f _site/index.html
@@ -52,21 +58,19 @@ jobs:
           test -f _site/tweet-to-text/index.html
           test ! -e _site/android
 
-      - name: Publish staged site to gh-pages
-        run: |
-          git fetch origin gh-pages
-          git worktree add ../gh-pages-site origin/gh-pages
-          cd ../gh-pages-site
-          git checkout -B gh-pages origin/gh-pages
-          find . -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
-          rsync -a "${GITHUB_WORKSPACE}/_site/" ./
-          touch .nojekyll
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A
-          if git diff --cached --quiet; then
-            echo "No changes to publish to gh-pages."
-            exit 0
-          fi
-          git commit -m "Deploy Z-Bot web bundle (${GITHUB_SHA::7})"
-          git push origin gh-pages
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+          include-hidden-files: true
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
