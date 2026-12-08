@@ -158,6 +158,9 @@ globalThis.fetch = async (url, opts = {}) => {
         { id: 'text-embedding-3-large' },
         { id: 'gpt-4.1-mini' },
         { id: 'gpt-5' },
+        { id: 'gpt-6.2-sol' },
+        { id: 'gpt-6.2-astra' },
+        { id: 'gpt-7-preview' },
         { id: 'dall-e-3' }
       ]
     });
@@ -172,7 +175,8 @@ globalThis.fetch = async (url, opts = {}) => {
       data: [
         { id: 'claude-3-5-haiku-20241022', display_name: 'Claude 3.5 Haiku' },
         { id: 'claude-sonnet-4-5-20250929', display_name: 'Claude Sonnet 4.5' },
-        { id: 'claude-opus-4-1-20250805', display_name: 'Claude Opus 4.1' }
+        { id: 'claude-fable-5-2', display_name: 'Claude Fable 5.2' },
+        { id: 'claude-opus-5-5', display_name: 'Claude Opus 5.5' }
       ]
     });
   }
@@ -185,9 +189,65 @@ globalThis.fetch = async (url, opts = {}) => {
         { id: 'models/gemini-2.0-flash', display_name: 'Gemini 2.0 Flash' },
         { id: 'models/text-embedding-004', display_name: 'Embedding 004' },
         { id: 'models/gemini-2.5-pro', display_name: 'Gemini 2.5 Pro' },
-        { id: 'models/gemini-2.5-flash', display_name: 'Gemini 2.5 Flash' }
+        { id: 'models/gemini-3.8-flash', display_name: 'Gemini 3.8 Flash' },
+        { id: 'models/gemini-4-neon', display_name: 'Gemini 4 Neon' },
+        { id: 'models/gemini-4-argon', display_name: 'Gemini 4 Argon' },
+        { id: 'models/gemini-5-pro', display_name: 'Gemini 5 Pro' }
       ]
     });
+  }
+  if (url === 'https://api.deepseek.com/v1/models') {
+    return jsonRes(200, {
+      data: [{ id: 'deepseek-flash' }, { id: 'deepseek-v4-pro' }]
+    });
+  }
+  if (url === 'https://dashscope.aliyuncs.com/compatible-mode/v1/models') {
+    return jsonRes(200, {
+      data: [{ id: 'qwen3.8-flash' }, { id: 'qwen4-max' }, { id: 'qwen4-35b-a3b' }]
+    });
+  }
+  if (url === 'https://api.moonshot.cn/v1/models') {
+    return jsonRes(200, {
+      data: [{ id: 'kimi-k3' }, { id: 'kimi-k3.1-pro' }]
+    });
+  }
+  if (url === 'https://open.bigmodel.cn/api/paas/v4/models') {
+    return jsonRes(200, {
+      data: [{ id: 'glm-4.7-flash' }, { id: 'glm-5.3' }, { id: 'glm-5.3-flash' }]
+    });
+  }
+  if (url === 'https://api.x.ai/v1/models') {
+    return jsonRes(200, {
+      data: [{ id: 'grok-4' }, { id: 'grok-4.20' }, { id: 'grok-4.7' }]
+    });
+  }
+  if (url === 'https://api.siliconflow.cn/v1/models') {
+    return jsonRes(200, {
+      data: [{ id: 'Qwen/Qwen4-35B-A3B' }, { id: 'deepseek-ai/DeepSeek-V4' }]
+    });
+  }
+  if (url === 'https://api.perplexity.ai/models') {
+    return jsonRes(404, { error: { message: 'Not found' } });
+  }
+  if (url === 'https://ark.cn-beijing.volces.com/api/v3/models') {
+    return jsonRes(404, { error: { message: 'Not exposed' } });
+  }
+  if (url === 'https://relay.example.com/v1/models') {
+    assert.equal(opts.headers?.Authorization, 'Bearer sk-relay-openai');
+    return jsonRes(200, { data: [{ id: 'gpt-6.2-astra' }] });
+  }
+  if (url === 'https://claude-relay.example.com/models') {
+    assert.equal(opts.headers?.['x-api-key'], 'sk-relay-anthropic');
+    return jsonRes(200, { data: [{ id: 'claude-opus-5-5' }] });
+  }
+  if (url === 'http://127.0.0.1:11434/api/tags') {
+    return jsonRes(200, { models: [{ name: 'qwen4-35b-a3b' }, { name: 'deepseek-v4-local:8b' }] });
+  }
+  if (url === 'http://127.0.0.1:11434/v1/models') {
+    return jsonRes(200, { data: [{ id: 'qwen4-35b-a3b' }] });
+  }
+  if (url === 'http://127.0.0.1:1234/v1/models') {
+    return jsonRes(200, { data: [{ id: 'gpt-oss-120b' }] });
   }
   throw new Error(`Unexpected fetch: ${method} ${url}`);
 };
@@ -245,14 +305,15 @@ const refreshedCfg = await ai.resolveCallConfig(accounts.configForBinding({ acco
 assert.equal(refreshedCfg.apiKey, 'hf_access_refreshed_333', 'Hugging Face token auto-refreshed before inference');
 assert.equal(refreshedCfg.baseUrl, 'https://router.huggingface.co/v1');
 
-// 4b. Direct OpenAI / Claude / Gemini import + live verification + invalid-key cleanup
+// 4b. Direct OpenAI / Claude / Gemini import + future-proof newest-first model sorting + invalid-key cleanup
 await assert.rejects(() => accounts.connectOpenAI('bad-key'), /OpenAI API Key æ— æ•ˆ/);
 assert.equal(accounts.getAccount('openai-direct'), null, 'Failed initial OpenAI connect cleans up temporary account');
 const oaAcc = await accounts.connectOpenAI('  sk-openai-live-test\n');
 assert.equal(oaAcc.status, 'ready');
-assert.equal(oaAcc.models[0].id, 'gpt-5');
+assert.equal(oaAcc.models[0].id, 'gpt-7-preview', 'Future GPT versions stay included and sort first');
+assert.equal(oaAcc.models[1].id, 'gpt-6.2-astra', 'GPT-6.2 Astra ranks right below future GPT-7');
 assert.equal(oaAcc.models.some(m => m.id.includes('embedding') || m.id.includes('dall-e')), false);
-const oaCfg = await ai.resolveCallConfig(accounts.configForBinding({ accountId: oaAcc.id, model: 'gpt-5' }));
+const oaCfg = await ai.resolveCallConfig(accounts.configForBinding({ accountId: oaAcc.id, model: 'gpt-6.2-astra' }));
 assert.equal(oaCfg.proto, 'openai');
 assert.equal(oaCfg.baseUrl, 'https://api.openai.com/v1');
 
@@ -260,8 +321,9 @@ await assert.rejects(() => accounts.connectClaude('bad-key'), /Claude API Key æ—
 assert.equal(accounts.getAccount('claude-direct'), null);
 const clAcc = await accounts.connectClaude('sk-ant-live-test');
 assert.equal(clAcc.status, 'ready');
-assert.equal(clAcc.models[0].id, 'claude-sonnet-4-5-20250929');
-const clCfg = await ai.resolveCallConfig(accounts.configForBinding({ accountId: clAcc.id, model: 'claude-sonnet-4-5-20250929' }));
+assert.equal(clAcc.models[0].id, 'claude-opus-5-5', 'Claude 5.5 ranks above older 4.x/3.x');
+assert.equal(clAcc.models[1].id, 'claude-fable-5-2');
+const clCfg = await ai.resolveCallConfig(accounts.configForBinding({ accountId: clAcc.id, model: 'claude-fable-5-2' }));
 assert.equal(clCfg.proto, 'anthropic');
 assert.equal(clCfg.baseUrl, 'https://api.anthropic.com/v1');
 
@@ -269,11 +331,77 @@ await assert.rejects(() => accounts.connectGemini('bad-key'), /Gemini API Key æ—
 assert.equal(accounts.getAccount('gemini-direct'), null);
 const gmAcc = await accounts.connectGemini('AIzaLiveTestKey');
 assert.equal(gmAcc.status, 'ready');
-assert.equal(gmAcc.models[0].id, 'gemini-2.5-flash');
+assert.equal(gmAcc.models[0].id, 'gemini-5-pro', 'Future Gemini 5 sorts first, then 4 Argon, then 3.8, then 2.5');
+assert.equal(gmAcc.models[1].id, 'gemini-4-argon');
 assert.equal(gmAcc.models.some(m => m.id.includes('embedding')), false);
-const gmCfg = await ai.resolveCallConfig(accounts.configForBinding({ accountId: gmAcc.id, model: 'gemini-2.5-pro' }));
+const gmCfg = await ai.resolveCallConfig(accounts.configForBinding({ accountId: gmAcc.id, model: 'gemini-4-argon' }));
 assert.equal(gmCfg.proto, 'openai');
 assert.equal(gmCfg.baseUrl, 'https://generativelanguage.googleapis.com/v1beta/openai');
+
+// 4c. Key auto-detection & bulk migration parser (.env, URL|Key, Cherry Studio JSON, Chatbox JSON)
+assert.equal(accounts.detectProviderFromKey('sk-ant-api03-test').provider, 'claude');
+assert.equal(accounts.detectProviderFromKey('AIzaSyTest1234').provider, 'gemini');
+assert.equal(accounts.detectProviderFromKey('sk-or-v1-test123').provider, 'openrouter');
+assert.equal(accounts.detectProviderFromKey('xai-live-1234').provider, 'grok');
+assert.equal(accounts.detectProviderFromKey('gsk_test1234').provider, 'groq');
+assert.equal(accounts.detectProviderFromKey('pplx-test1234').provider, 'perplexity');
+assert.equal(accounts.detectProviderFromKey('github_pat_12345').provider, 'github-models');
+assert.equal(accounts.detectProviderFromKey('abcdef0123456789abcdef0123456789.secretpart12').provider, 'zhipu');
+
+const cherryParsed = accounts.parseBulkImportInput(JSON.stringify({
+  providers: [
+    { id: 'deepseek', apiKey: 'sk-ds-12345678', enabled: true },
+    { id: 'moonshot', apiKey: 'sk-kimi-12345678', enabled: true }
+  ]
+}));
+assert.deepEqual(cherryParsed.map(x => x.provider), ['deepseek', 'moonshot']);
+
+const chatboxParsed = accounts.parseBulkImportInput(JSON.stringify({
+  deepseekApiKey: 'sk-ds-99999999',
+  siliconCloudKey: 'sk-sf-88888888',
+  ollamaHost: 'http://127.0.0.1:11434/v1'
+}));
+assert.deepEqual(chatboxParsed.map(x => x.provider), ['deepseek', 'siliconflow', 'ollama']);
+
+const bulkRes = await accounts.importBulkConfig(`
+  DEEPSEEK_API_KEY=sk-ds-test-01
+  DASHSCOPE_API_KEY=sk-qwen-test-02
+  MOONSHOT_API_KEY=sk-kimi-test-03
+  ZHIPU_API_KEY=abcdef0123456789abcdef0123456789.secret01
+  https://relay.example.com/v1|sk-relay-openai
+`);
+assert.equal(bulkRes.imported.length, 5, 'One-shot bulk .env + URL|Key import succeeds across 5 providers');
+assert.equal(bulkRes.imported.find(a => a.provider === 'deepseek')?.models[0].id, 'deepseek-v4-pro');
+assert.equal(bulkRes.imported.find(a => a.provider === 'moonshot')?.models[0].id, 'kimi-k3.1-pro');
+assert.equal(bulkRes.imported.find(a => a.provider === 'zhipu')?.models[0].id, 'glm-5.3');
+
+// 4d. Perplexity & Doubao fallback models + Custom Anthropic relay + custom future model pinning
+const pplx = await accounts.connectDirectProvider('perplexity', 'pplx-live-123');
+assert.equal(pplx.models[0].id, 'sonar-pro', 'Perplexity 404 /models falls back cleanly to sonar-pro');
+const doubao = await accounts.connectDirectProvider('doubao', 'ark-live-123');
+assert.equal(doubao.models[0].id, 'doubao-seed-2.1-pro');
+const grok = await accounts.connectDirectProvider('grok', 'xai-live-123');
+assert.equal(grok.models[0].id, 'grok-4.20');
+
+const anthropicRelay = await accounts.connectCustomRelay({
+  name: 'Claude Relay',
+  baseUrl: 'https://claude-relay.example.com',
+  apiKey: 'sk-relay-anthropic',
+  proto: 'anthropic'
+});
+const relayCfg = await ai.resolveCallConfig(accounts.configForBinding({ accountId: anthropicRelay.id, model: 'claude-opus-5-5' }));
+assert.equal(relayCfg.proto, 'anthropic');
+assert.equal(relayCfg.baseUrl, 'https://claude-relay.example.com');
+
+const pinned = accounts.addCustomModelToAccount(oaAcc.id, 'gpt-8.0-omega');
+assert.equal(pinned.models[0].id, 'gpt-8.0-omega', 'Manual future model pinning puts user model first');
+
+// 4e. Zero-key local runtime auto-scan (Ollama + LM Studio)
+const locals = await accounts.scanLocalModelServers();
+assert.equal(locals.length, 2, 'Zero-key auto-scan detects both Ollama and LM Studio');
+const olAcc = await accounts.connectLocalProvider('ollama');
+assert.equal(olAcc.status, 'ready');
+assert.equal(olAcc.models[0].id, 'qwen4-35b-a3b');
 
 // 5. Live ai-bridge.mjs desktop check: 4 providers including copilot + /auth/callback SPA serving
 const realFetch = (await import('node:http')).default;
@@ -303,7 +431,7 @@ try {
   }
   assert.ok(subs && Array.isArray(subs.providers), 'Bridge /v1/subscriptions responded');
   const ids = subs.providers.map(p => p.id);
-  assert.deepEqual(ids, ['chatgpt', 'claude', 'gemini', 'copilot'], 'Bridge reports all 4 desktop CLI subscription providers');
+  assert.deepEqual(ids, ['chatgpt', 'claude', 'gemini', 'copilot', 'qwen'], 'Bridge reports all 5 desktop CLI subscription providers');
   const cop = subs.providers.find(p => p.id === 'copilot');
   assert.ok(cop.installed, 'Copilot CLI detected on this PC');
   assert.ok(cop.loggedIn && cop.models.length >= 5, `Copilot logged in with ${cop.models.length} models`);

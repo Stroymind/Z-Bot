@@ -287,9 +287,13 @@ function inspectClaudeSubscription(force = false) {
     cachedClaudeAuth = { at: now, loggedIn, plan };
   }
   const models = cachedClaudeAuth.loggedIn ? [
-    { id: 'claude:claude-sonnet-4-6', name: 'Claude · Sonnet 4.6', owned_by: 'Claude' },
-    { id: 'claude:claude-opus-4-6', name: 'Claude · Opus 4.6', owned_by: 'Claude' },
-    { id: 'claude:claude-haiku-4-5', name: 'Claude · Haiku 4.5', owned_by: 'Claude' }
+    { id: 'claude:default', name: 'Claude · 最新默认 (Auto)', owned_by: 'Claude' },
+    { id: 'claude:opus', name: 'Claude · Opus 最新', owned_by: 'Claude' },
+    { id: 'claude:sonnet', name: 'Claude · Sonnet 最新', owned_by: 'Claude' },
+    { id: 'claude:haiku', name: 'Claude · Haiku 最新', owned_by: 'Claude' },
+    { id: 'claude:claude-fable-5-2', name: 'Claude · Fable 5.2', owned_by: 'Claude' },
+    { id: 'claude:claude-opus-5-5', name: 'Claude · Opus 5.5', owned_by: 'Claude' },
+    { id: 'claude:claude-sonnet-5-5', name: 'Claude · Sonnet 5.5', owned_by: 'Claude' }
   ] : [];
   return { id: 'claude', name: 'Claude 订阅', installed: true, bin, loggedIn: cachedClaudeAuth.loggedIn, plan: cachedClaudeAuth.plan, models };
 }
@@ -299,8 +303,10 @@ function inspectGeminiSubscription() {
   const credFile = path.join(os.homedir(), '.gemini', 'oauth_creds.json');
   const loggedIn = !!bin && fs.existsSync(credFile);
   const models = loggedIn ? [
-    { id: 'gemini:gemini-2.5-pro', name: 'Gemini · 2.5 Pro', owned_by: 'Gemini' },
-    { id: 'gemini:gemini-2.5-flash', name: 'Gemini · 2.5 Flash', owned_by: 'Gemini' }
+    { id: 'gemini:default', name: 'Gemini · 最新默认 (Auto)', owned_by: 'Gemini' },
+    { id: 'gemini:gemini-4-argon', name: 'Gemini · 4 Argon', owned_by: 'Gemini' },
+    { id: 'gemini:gemini-4-neon', name: 'Gemini · 4 Neon', owned_by: 'Gemini' },
+    { id: 'gemini:gemini-3.8-flash', name: 'Gemini · 3.8 Flash', owned_by: 'Gemini' }
   ] : [];
   return { id: 'gemini', name: 'Gemini 订阅', installed: !!bin, bin, loggedIn, plan: loggedIn ? 'Google One AI' : '', models };
 }
@@ -326,12 +332,13 @@ function inspectCopilotSubscription() {
   );
   const customDefault = String(settings?.model || '').trim();
   const models = loggedIn ? [
-    { id: 'copilot:auto', name: 'Copilot · Auto (智能路由)', owned_by: 'Copilot' },
+    { id: 'copilot:auto', name: 'Copilot · Auto（自动选最新）', owned_by: 'Copilot' },
     ...(customDefault ? [{ id: 'copilot:default', name: `Copilot · 默认 (${customDefault})`, owned_by: 'Copilot' }] : []),
-    { id: 'copilot:claude-sonnet-4.6', name: 'Copilot · Claude Sonnet 4.6', owned_by: 'Copilot' },
-    { id: 'copilot:claude-opus-4.6', name: 'Copilot · Claude Opus 4.6', owned_by: 'Copilot' },
-    { id: 'copilot:gpt-5.2', name: 'Copilot · GPT-5.2', owned_by: 'Copilot' },
-    { id: 'copilot:gemini-2.5-pro', name: 'Copilot · Gemini 2.5 Pro', owned_by: 'Copilot' }
+    { id: 'copilot:gpt-6.2-astra', name: 'Copilot · GPT-6.2 Astra', owned_by: 'Copilot' },
+    { id: 'copilot:gpt-6.2-sol', name: 'Copilot · GPT-6.2 Sol', owned_by: 'Copilot' },
+    { id: 'copilot:claude-opus-5.5', name: 'Copilot · Claude Opus 5.5', owned_by: 'Copilot' },
+    { id: 'copilot:claude-sonnet-5.5', name: 'Copilot · Claude Sonnet 5.5', owned_by: 'Copilot' },
+    { id: 'copilot:gemini-4-argon', name: 'Copilot · Gemini 4 Argon', owned_by: 'Copilot' }
   ] : [];
   return {
     id: 'copilot',
@@ -344,12 +351,34 @@ function inspectCopilotSubscription() {
   };
 }
 
+function inspectQwenSubscription() {
+  const bin = resolveCliPath('qwen');
+  const dir = path.join(os.homedir(), '.qwen');
+  const loggedIn = !!bin && (fs.existsSync(path.join(dir, 'oauth_creds.json')) || fs.existsSync(path.join(dir, 'settings.json')));
+  const models = loggedIn ? [
+    { id: 'qwen:default', name: '通义千问 Qwen · 最新默认 (Auto)', owned_by: 'Qwen' },
+    { id: 'qwen:qwen4-max', name: 'Qwen · 4 Max', owned_by: 'Qwen' },
+    { id: 'qwen:qwen4-35b-a3b', name: 'Qwen · 4 35B-A3B', owned_by: 'Qwen' },
+    { id: 'qwen:qwen3.8-flash', name: 'Qwen · 3.8 Flash', owned_by: 'Qwen' }
+  ] : [];
+  return {
+    id: 'qwen',
+    name: '通义千问 Qwen 订阅',
+    installed: !!bin,
+    bin,
+    loggedIn,
+    plan: loggedIn ? 'Qwen OAuth' : '',
+    models
+  };
+}
+
 function inspectAllSubscriptions(force = false) {
   return [
     inspectCodexSubscription(),
     inspectClaudeSubscription(force),
     inspectGeminiSubscription(),
-    inspectCopilotSubscription()
+    inspectCopilotSubscription(),
+    inspectQwenSubscription()
   ];
 }
 
@@ -497,7 +526,7 @@ async function runClaudeTurn({ slug, messages, botId = '', botName = '' }) {
 
   const execClaude = async (sessionId, isResume) => {
     const args = ['-p', '--output-format', 'text'];
-    if (slug) args.push('--model', slug);
+    if (slug && slug !== 'default') args.push('--model', slug);
     if (isResume && sessionId) {
       args.push('--resume', sessionId);
     } else if (sessionId) {
@@ -581,9 +610,16 @@ async function runCopilotTurn({ slug, messages, botId = '', botName = '' }) {
 }
 
 async function invoke(modelId, messages, meta = {}) {
-  const known = listModels().find(m => m.id === modelId);
-  if (!known) throw Object.assign(new Error(`Model "${modelId}" is not available on this server.`), { status: 404 });
-  const [kind, slug] = modelId.split(/:(.*)/s);
+  const subs = inspectAllSubscriptions(false);
+  const known = subs.flatMap(p => p.models).find(m => m.id === modelId);
+  const [kind, slug] = String(modelId || '').split(/:(.*)/s);
+  const subMap = { codex: 'chatgpt', claude: 'claude', gemini: 'gemini', copilot: 'copilot', qwen: 'qwen' };
+  const subId = subMap[kind];
+  const subLoggedIn = !!(subId && subs.find(p => p.id === subId)?.loggedIn);
+  const validFutureSlug = subLoggedIn && slug && /^[A-Za-z0-9._:@/-]{1,120}$/.test(slug);
+  if (!known && !validFutureSlug) {
+    throw Object.assign(new Error(`Model "${modelId}" is not available on this server.`), { status: 404 });
+  }
   if (kind === 'codex') {
     return runCodexTurn({ slug, messages, botId: meta.botId, botName: meta.botName });
   }
@@ -597,8 +633,17 @@ async function invoke(modelId, messages, meta = {}) {
     const bin = resolveCliPath('gemini');
     if (!bin) throw new Error('Gemini CLI is not installed on this computer.');
     const prompt = formatFullPrompt(messages);
-    const { out } = await runCli(bin, ['-m', slug, '-p', 'Reply to the conversation above.'], prompt);
-    return { content: out, runtimeModel: slug, sessionId: '' };
+    const args = (slug && slug !== 'default') ? ['-m', slug, '-p', 'Reply to the conversation above.'] : ['-p', 'Reply to the conversation above.'];
+    const { out } = await runCli(bin, args, prompt);
+    return { content: out, runtimeModel: slug || 'default', sessionId: '' };
+  }
+  if (kind === 'qwen') {
+    const bin = resolveCliPath('qwen');
+    if (!bin) throw new Error('Qwen CLI is not installed on this computer.');
+    const prompt = formatFullPrompt(messages);
+    const args = (slug && slug !== 'default') ? ['-m', slug, '-p', prompt] : ['-p', prompt];
+    const { out } = await runCli(bin, args, '');
+    return { content: out, runtimeModel: slug || 'default', sessionId: '' };
   }
   throw new Error('Unsupported model');
 }
@@ -652,6 +697,21 @@ function triggerSubscriptionLogin(provider) {
     const child = spawn(spec.cmd, spec.args, { detached: true, stdio: 'ignore', shell: false, windowsHide: false });
     child.unref();
     return { ok: true, launched: true, provider: 'copilot' };
+  }
+  if (provider === 'qwen') {
+    const bin = resolveCliPath('qwen');
+    if (!bin) {
+      if (IS_WIN) {
+        const child = spawn('cmd.exe', ['/c', 'start', '', 'https://github.com/QwenLM/qwen-code'], { detached: true, stdio: 'ignore', shell: false, windowsHide: true });
+        child.unref();
+      }
+      return { ok: false, error: '本机尚未安装 Qwen Code CLI，已为你打开官方页面；安装并用 Qwen 账号免 Key 登录后点刷新即可。' };
+    }
+    const spec = resolveSafeSpawnSpec(bin, []);
+    if (!spec) return { ok: false, error: '无法以安全模式启动 Qwen 登录。' };
+    const child = spawn(spec.cmd, spec.args, { detached: true, stdio: 'ignore', shell: false, windowsHide: false });
+    child.unref();
+    return { ok: true, launched: true, provider: 'qwen' };
   }
   return { ok: false, error: 'Unsupported provider' };
 }

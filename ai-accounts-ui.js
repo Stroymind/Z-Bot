@@ -1,7 +1,9 @@
 import {
-  accountLabel, allModelOptions, canConnect, connectChatGPT, connectClaude, connectCompanionServer, connectDesktop,
-  connectGemini, connectHuggingFace, connectNanoGPT, connectOpenAI, connectOpenRouter, connectPoe,
-  getDefaultBinding, listAccounts, providerById, refreshModels, removeAccount, setDefaultBinding
+  DIRECT_PROVIDER_SPECS, accountLabel, addCustomModelToAccount, allModelOptions, canConnect, connectChatGPT,
+  connectCompanionServer, connectCustomRelay, connectDesktop, connectDirectProvider, connectHuggingFace,
+  connectLocalProvider, connectNanoGPT, connectOpenRouter, connectPoe, getDefaultBinding, importBulkConfig,
+  listAccounts, parseBulkImportInput, providerById, refreshModels, removeAccount, scanLocalModelServers,
+  setDefaultBinding
 } from './accounts.js';
 import { getLang, t } from './i18n.js';
 import { getCloudApi, listCompanionServers } from './sync.js';
@@ -19,66 +21,85 @@ function buildProviderChoices(isEn, includeDesktop = true) {
   if (canConnect('chatgpt')) {
     list.push({
       id: 'chatgpt',
+      group: 'zero',
       name: 'ChatGPT / Codex',
-      shortSub: isEn ? 'Plus / Pro subscription' : '官方网页登录 · Plus / Pro',
-      desc: isEn ? 'Web sign-in · Plus / Pro quota' : '官方网页登录 · Plus / Pro 额度'
-    });
-  } else {
-    list.push({
-      id: 'openai',
-      name: 'ChatGPT / OpenAI',
-      shortSub: isEn ? 'OpenAI API Key · GPT-5 / GPT-4.1' : 'OpenAI 官方直连 · GPT-5 / GPT-4.1',
-      desc: isEn ? 'Paste OpenAI Key (Plus OAuth in Android/PC app)' : '粘贴 OpenAI Key（Plus 订阅可连电脑/安卓端免 Key）'
+      shortSub: isEn ? 'Zero-key web sign-in · Plus / Pro' : '免 Key 官方登录 · Plus / Pro 额度',
+      desc: isEn ? 'Official OAuth sign-in · Plus / Pro quota' : '官方网页免 Key 授权 · Plus / Pro 额度'
     });
   }
   list.push({
-    id: 'claude',
-    name: 'Claude',
-    shortSub: isEn ? 'Anthropic direct · Sonnet / Opus' : 'Anthropic 官方直连 · Sonnet / Opus',
-    desc: isEn ? 'Anthropic direct · Works on web & mobile' : 'Anthropic 官方直连 · 网页与手机通用'
+    id: 'openrouter',
+    group: 'zero',
+    name: isEn ? 'OpenRouter (All Flagships · Zero-Key)' : 'OpenRouter（全模型 · 免 Key 一键授权）',
+    shortSub: isEn ? 'One-tap OAuth · GPT-6 / Claude 5 / Gemini 4 / Grok' : '官方免 Key 授权 · 直连 GPT-6 / Claude 5 / Gemini 4 / Grok',
+    desc: isEn ? 'One-tap OAuth · Live global frontier models without typing keys' : '官方一键授权免填 Key · 自动同步全球最新及未来全系旗舰'
   });
-  list.push({
-    id: 'gemini',
-    name: 'Gemini',
-    shortSub: isEn ? 'Google AI Studio · Free & paid quota' : 'Google 官方直连 · 免费 / 付费额度',
-    desc: isEn ? 'Google AI Studio · Paste AI Studio Key' : 'Google 官方直连 · 粘贴 AI Studio Key（支持免费额度）'
-  });
+  if (includeDesktop) {
+    list.push({
+      id: 'desktop',
+      group: 'zero',
+      name: isEn ? 'Z-Bot Desktop Server' : '电脑端 Z-Bot 订阅',
+      shortSub: isEn ? 'Share PC ChatGPT / Claude / Gemini / Copilot / Qwen' : '共享电脑 ChatGPT / Claude / Gemini / Copilot / Qwen（免 Key）',
+      desc: isEn ? 'Share PC ChatGPT / Claude / Gemini / Copilot / Qwen' : '共享电脑 ChatGPT / Claude / Gemini / Copilot / Qwen（免 Key）'
+    });
+  }
   if (canConnect('nanogpt')) {
     list.push({
       id: 'nanogpt',
+      group: 'zero',
       name: isEn ? 'NanoGPT Subscription' : 'NanoGPT 订阅',
-      shortSub: isEn ? '$8/mo sub + flagship models' : '官方授权 · 月费订阅池 + 全模型',
-      desc: isEn ? 'OAuth sign-in · Monthly sub & models' : '官方网页授权 · 月费订阅池 + 全系模型'
+      shortSub: isEn ? 'OAuth · Monthly sub + all models' : '官方免 Key 授权 · 月费订阅池 + 全模型',
+      desc: isEn ? 'OAuth sign-in · Monthly sub & models' : '官方网页免 Key 授权 · 月费订阅池 + 全系模型'
     });
   }
   if (canConnect('huggingface')) {
     list.push({
       id: 'huggingface',
+      group: 'zero',
       name: 'Hugging Face PRO',
-      shortSub: isEn ? 'PRO monthly inference credits' : '官方授权 · PRO 月度推理额度',
-      desc: isEn ? 'OAuth sign-in · PRO & free credits' : '官方网页授权 · PRO 与免费推理额度'
+      shortSub: isEn ? 'OAuth · PRO monthly inference credits' : '官方免 Key 授权 · PRO 月度推理额度',
+      desc: isEn ? 'OAuth sign-in · PRO & free credits' : '官方网页免 Key 授权 · PRO 与免费推理额度'
     });
   }
   if (canConnect('poe')) {
     list.push({
       id: 'poe',
+      group: 'zero',
       name: isEn ? 'Poe Subscription' : 'Poe 订阅',
-      shortSub: isEn ? 'Poe subscription points' : '官方授权 · Poe 订阅积分',
+      shortSub: isEn ? 'OAuth · Poe subscription points' : '官方免 Key 授权 · Poe 订阅积分',
       desc: isEn ? 'OAuth sign-in · Subscription points' : '官方网页授权 · 直连 Poe 订阅积分'
     });
   }
   list.push({
-    id: 'openrouter',
-    name: 'OpenRouter',
-    shortSub: isEn ? 'Claude / Gemini / Grok (no key)' : '一键授权 · Claude / Gemini / Grok',
-    desc: isEn ? 'One-tap OAuth · No API key needed' : '官方一键授权 · 多款模型免填 Key'
+    id: 'local-scan',
+    group: 'zero',
+    name: isEn ? 'Local Models (Ollama / LM Studio)' : '本地模型免 Key 一键扫描',
+    shortSub: isEn ? 'Auto-detect Ollama (:11434) & LM Studio (:1234)' : '自动识别本机 Ollama / LM Studio · 零成本离线',
+    desc: isEn ? 'Zero-key auto scan for local Ollama & LM Studio servers' : '一键扫描本机 Ollama / LM Studio，免 Key 离线直连'
   });
-  if (includeDesktop) {
+
+  list.push({
+    id: 'smart-import',
+    group: 'smart',
+    name: isEn ? 'Smart Paste / Bulk Migrate (.env · Cherry · Chatbox)' : '⚡ 万能粘贴导入（自动识别 · 批量迁移）',
+    shortSub: isEn ? 'Auto-detect any Key, .env, or Cherry Studio / Chatbox JSON' : '粘贴任意 Key / .env / Cherry Studio·Chatbox 配置，一键全导入',
+    desc: isEn ? 'Paste any key, .env, URL|Key, or Cherry Studio / Chatbox export' : '粘贴任意 Key、.env、URL|Key 或 Cherry Studio / Chatbox 导出配置'
+  });
+  list.push({
+    id: 'custom',
+    group: 'smart',
+    name: isEn ? 'Custom Relay / Enterprise Gateway' : '自定义中转 / 私有网关',
+    shortSub: isEn ? 'New-API / One-API / LiteLLM / OpenAI & Anthropic protocols' : '兼容 New-API / One-API / LiteLLM · 双协议中转',
+    desc: isEn ? 'Connect any custom OpenAI or Anthropic compatible endpoint' : '支持 OpenAI / Anthropic 双协议中转站与私有部署接口'
+  });
+
+  for (const spec of Object.values(DIRECT_PROVIDER_SPECS)) {
     list.push({
-      id: 'desktop',
-      name: isEn ? 'Z-Bot Desktop Server' : '电脑端 Z-Bot 订阅',
-      shortSub: isEn ? 'Share PC Claude / Gemini / Copilot' : '共享电脑 Claude / Gemini / Copilot 免 Key',
-      desc: isEn ? 'Share PC ChatGPT / Claude / Gemini / Copilot' : '共享电脑 Claude / Gemini / Copilot 订阅（免 Key）'
+      id: spec.id,
+      group: spec.group,
+      name: spec.name,
+      shortSub: isEn ? spec.shortSubEn : spec.shortSubZh,
+      desc: isEn ? spec.subEn : spec.subZh
     });
   }
   return list;
@@ -125,7 +146,7 @@ export function renderAccountPanel(container, { onChange, onError, onEnterConnec
   let busy = false;
   let localSubs = null;
   let loadingSubs = false;
-  let selectedProvider = canConnect('chatgpt') ? 'chatgpt' : 'openai';
+  let selectedProvider = canConnect('chatgpt') ? 'chatgpt' : 'openrouter';
   let pickerOpen = false;
 
   const loadSubs = async (force = false) => {
@@ -149,6 +170,33 @@ export function renderAccountPanel(container, { onChange, onError, onEnterConnec
     const ctaText = busy
       ? (isEn ? 'Connecting…' : '正在连接…')
       : (isEn ? `Connect ${cur.name}` : `连接 ${cur.name}`);
+    const groupTitles = isEn
+      ? {
+          zero: 'Zero-Key · One-Tap Login (Recommended)',
+          smart: 'Smart Migrate & Custom Gateway',
+          global: 'Global Direct API (Auto-Latest)',
+          china: 'China Frontier Direct API (Auto-Latest)'
+        }
+      : {
+          zero: '免填 API Key · 一键授权（推荐）',
+          smart: '万能迁移 & 自定义中转',
+          global: '海外前沿直连（实时拉取最新及未来版本）',
+          china: '国产主力直连（实时拉取最新及未来版本）'
+        };
+    let lastGroup = '';
+    const menuItemsHtml = choices.map(opt => {
+      const head = opt.group && opt.group !== lastGroup
+        ? `<div class="zg-sub-group">${esc(groupTitles[opt.group] || opt.group)}</div>`
+        : '';
+      lastGroup = opt.group || lastGroup;
+      return `${head}<button type="button" class="zg-sub-opt${opt.id === cur.id ? ' on' : ''}" role="option" aria-selected="${opt.id === cur.id ? 'true' : 'false'}" data-pick-sub="${esc(opt.id)}">
+        <span class="zg-txt">
+          <strong>${esc(opt.name)}</strong>
+          <span>${esc(opt.shortSub)}</span>
+        </span>
+        ${opt.id === cur.id ? CHECK : ''}
+      </button>`;
+    }).join('');
     return `
       <div class="zg-group${welcomeClass ? ' zg-welcome-card' : ''}">
         <button type="button" class="zg-sub-trigger" data-sub-trigger aria-haspopup="listbox" aria-expanded="${pickerOpen ? 'true' : 'false'}" ${busy ? 'disabled' : ''}>
@@ -159,15 +207,7 @@ export function renderAccountPanel(container, { onChange, onError, onEnterConnec
           <span class="zg-sub-switch">${esc(switchLbl)}${CARET}</span>
         </button>
         <div class="zg-sub-menu${pickerOpen ? '' : ' hidden'}" role="listbox" aria-label="${esc(isEn ? 'Choose subscription provider' : '选择订阅平台')}">
-          ${choices.map(opt => `
-            <button type="button" class="zg-sub-opt${opt.id === cur.id ? ' on' : ''}" role="option" aria-selected="${opt.id === cur.id ? 'true' : 'false'}" data-pick-sub="${esc(opt.id)}">
-              <span class="zg-txt">
-                <strong>${esc(opt.name)}</strong>
-                <span>${esc(opt.shortSub)}</span>
-              </span>
-              ${opt.id === cur.id ? CHECK : ''}
-            </button>
-          `).join('')}
+          ${menuItemsHtml}
         </div>
       </div>
       <div class="zg-sub-cta">
@@ -249,9 +289,9 @@ export function renderAccountPanel(container, { onChange, onError, onEnterConnec
         }
       }
     } else {
-      const subBadgeBg = id => id === 'chatgpt' ? '#10A37F' : id === 'claude' ? '#D97757' : id === 'copilot' ? '#24292F' : '#3B82F6';
-      const subBadgeGlyph = id => id === 'chatgpt' ? 'G' : id === 'claude' ? 'C' : id === 'copilot' ? 'GH' : '✦';
-      const subDisplayName = id => id === 'chatgpt' ? 'ChatGPT' : id === 'claude' ? 'Claude' : id === 'copilot' ? 'GitHub Copilot' : 'Gemini';
+      const subBadgeBg = id => id === 'chatgpt' ? '#10A37F' : id === 'claude' ? '#D97757' : id === 'copilot' ? '#24292F' : id === 'qwen' ? '#6366F1' : '#3B82F6';
+      const subBadgeGlyph = id => id === 'chatgpt' ? 'G' : id === 'claude' ? 'C' : id === 'copilot' ? 'GH' : id === 'qwen' ? 'Q' : '✦';
+      const subDisplayName = id => id === 'chatgpt' ? 'ChatGPT' : id === 'claude' ? 'Claude' : id === 'copilot' ? 'GitHub Copilot' : id === 'qwen' ? '通义千问 Qwen' : 'Gemini';
       const subRows = localSubs?.providers ? `
         <div class="zg-label" style="display:flex;justify-content:space-between;align-items:center">
           <span>${isEn ? 'Auto-Detected Local Subscriptions' : '本机自动识别的订阅额度'}</span>
@@ -293,6 +333,7 @@ export function renderAccountPanel(container, { onChange, onError, onEnterConnec
             </span>
             <span class="zg-acts">
               ${ok ? CHECK : `<button type="button" class="zg-mini" data-reconnect="${esc(acc.id)}">${esc(t('acct.reconnect'))}</button>`}
+              <button type="button" class="zg-mini ghost" data-add-model="${esc(acc.id)}" title="${esc(isEn ? 'Add custom or preview model ID' : '手动添加新版本 / 自定义模型 ID')}">+ 模型</button>
               <button type="button" class="zg-mini ghost" data-refresh="${esc(acc.id)}" aria-label="${esc(t('acct.refresh'))}">↻</button>
               <button type="button" class="zg-mini ghost" data-remove="${esc(acc.id)}">${esc(t('acct.remove'))}</button>
             </span>
@@ -366,13 +407,16 @@ export function renderAccountPanel(container, { onChange, onError, onEnterConnec
       });
     };
     bindDirectConnect('[data-connect="chatgpt"]', () => connectChatGPT());
-    bindDirectConnect('[data-connect="openai"]', () => openDirectKeySheet('openai'));
-    bindDirectConnect('[data-connect="gemini"]', () => openDirectKeySheet('gemini'));
-    bindDirectConnect('[data-connect="claude"]', () => openDirectKeySheet('claude'));
     bindDirectConnect('[data-connect="nanogpt"]', () => connectNanoGPT());
     bindDirectConnect('[data-connect="huggingface"]', () => connectHuggingFace());
     bindDirectConnect('[data-connect="poe"]', () => connectPoe());
     bindDirectConnect('[data-connect="openrouter"]', () => connectOpenRouter());
+    bindDirectConnect('[data-connect="local-scan"]', () => openLocalScanSheet());
+    bindDirectConnect('[data-connect="smart-import"]', () => openSmartImportSheet());
+    bindDirectConnect('[data-connect="custom"]', () => openCustomRelaySheet());
+    for (const pid of Object.keys(DIRECT_PROVIDER_SPECS)) {
+      bindDirectConnect(`[data-connect="${pid}"]`, () => openDirectKeySheet(pid));
+    }
 
     container.querySelectorAll('[data-connect="desktop"]').forEach(btn => {
       btn.onclick = async () => {
@@ -426,8 +470,12 @@ export function renderAccountPanel(container, { onChange, onError, onEnterConnec
         try {
           if (acc.provider === 'chatgpt' && (acc.status === 'expired' || acc.status === 'no-plan-access')) {
             await connectChatGPT({ reconsent: acc.status === 'no-plan-access', accountId: acc.id });
-          } else if (acc.provider === 'openai' || acc.provider === 'claude' || acc.provider === 'gemini') {
+          } else if (DIRECT_PROVIDER_SPECS[acc.provider]) {
             await openDirectKeySheet(acc.provider, { accountId: acc.id });
+          } else if (acc.provider === 'custom') {
+            await openCustomRelaySheet(acc);
+          } else if (acc.provider === 'ollama' || acc.provider === 'lmstudio') {
+            await connectLocalProvider(acc.provider, { baseUrl: acc.baseUrl, label: acc.label });
           } else if (acc.provider === 'nanogpt' && (acc.status === 'expired' || acc.status === 'error')) {
             await connectNanoGPT({ accountId: acc.id });
           } else if (acc.provider === 'huggingface' && (acc.status === 'expired' || acc.status === 'error')) {
@@ -443,6 +491,19 @@ export function renderAccountPanel(container, { onChange, onError, onEnterConnec
           if (err?.code !== 'CANCELLED') onError?.(String(err?.message || err));
         }
         draw(); onChange?.();
+      };
+    });
+    container.querySelectorAll('[data-add-model]').forEach(btn => {
+      btn.onclick = async () => {
+        const acc = listAccounts().find(a => a.id === btn.dataset.addModel);
+        if (!acc) return;
+        try {
+          await openAddModelSheet(acc);
+          draw();
+          onChange?.();
+        } catch (err) {
+          if (err?.code !== 'CANCELLED' && err?.code !== 'DISMISSED') onError?.(String(err?.message || err));
+        }
       };
     });
     container.querySelectorAll('[data-refresh]').forEach(btn => {
@@ -594,43 +655,15 @@ async function openDesktopPairing() {
 
 function openDirectKeySheet(providerId, { accountId = '' } = {}) {
   const isEn = getLang() === 'en';
-  const specs = {
-    openai: {
-      label: 'ChatGPT / OpenAI',
-      consoleUrl: 'https://platform.openai.com/api-keys',
-      placeholder: 'sk-proj-...',
-      subTxt: isEn
-        ? 'Paste your OpenAI API Key (Plus/Pro zero-key login is available in Z-Bot Android App or PC Desktop).'
-        : '粘贴 OpenAI API Key 即可直接使用（若用 ChatGPT Plus/Pro 订阅额度，可点下方连电脑或用安卓客户端免 Key）。',
-      consoleLbl: isEn ? 'Get OpenAI API Key ↗' : '去 OpenAI 控制台获取 Key ↗',
-      connectFn: connectOpenAI
-    },
-    claude: {
-      label: 'Claude',
-      consoleUrl: 'https://console.anthropic.com/settings/keys',
-      placeholder: 'sk-ant-api03-...',
-      subTxt: isEn
-        ? 'Paste your Anthropic Console API Key (stored only on this device).'
-        : '粘贴 Anthropic API Key 即可直接调用 Sonnet / Opus（密钥只存在本地设备）。',
-      consoleLbl: isEn ? 'Get Anthropic Key ↗' : '去 Anthropic 控制台获取 Key ↗',
-      connectFn: connectClaude
-    },
-    gemini: {
-      label: 'Gemini',
-      consoleUrl: 'https://aistudio.google.com/apikey',
-      placeholder: 'AIzaSy...',
-      subTxt: isEn
-        ? 'Paste your Google AI Studio Key (free quota supported, stored locally).'
-        : '粘贴 Google AI Studio API Key 即可直接调用 Gemini（支持官方免费额度，只存本地）。',
-      consoleLbl: isEn ? 'Get Free Google AI Studio Key ↗' : '去 Google AI Studio 免费领 Key ↗',
-      connectFn: connectGemini
-    }
-  };
-  const cfg = specs[providerId] || specs.gemini;
-  const { label, consoleUrl, placeholder, subTxt, consoleLbl, connectFn } = cfg;
-  const orDesktopLbl = isEn
-    ? 'Already signed into ChatGPT / Claude / Gemini on PC? Pair via Z-Bot Desktop ›'
-    : '电脑上已登录 ChatGPT / Claude / Gemini 订阅？改用免 Key 配对 ›';
+  const spec = DIRECT_PROVIDER_SPECS[providerId] || DIRECT_PROVIDER_SPECS.gemini;
+  const label = spec.name;
+  const consoleUrl = spec.consoleUrl;
+  const placeholder = spec.placeholder || 'sk-...';
+  const subTxt = isEn ? spec.subEn : spec.subZh;
+  const consoleLbl = isEn ? spec.consoleLblEn : spec.consoleLblZh;
+  const zeroKeyHint = isEn
+    ? 'Prefer zero API keys? Use OpenRouter 1-Tap OAuth or PC pairing ›'
+    : '不想填 Key？改用 OpenRouter 一键免 Key 授权 ›';
 
   return new Promise((resolve, reject) => {
     const mask = document.createElement('div');
@@ -643,12 +676,12 @@ function openDirectKeySheet(providerId, { accountId = '' } = {}) {
         </div>
         <p class="zg-sub">${esc(subTxt)}</p>
         <input class="zg-key-inp" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${esc(placeholder)}">
-        <a class="zg-console-link" href="${esc(consoleUrl)}" target="_blank" rel="noopener noreferrer">${esc(consoleLbl)}</a>
+        ${consoleUrl ? `<a class="zg-console-link" href="${esc(consoleUrl)}" target="_blank" rel="noopener noreferrer">${esc(consoleLbl)}</a>` : ''}
         <p class="zg-err hidden"></p>
         <div class="zg-row">
-          <button type="button" class="zg-primary" data-ok>${esc(isEn ? 'Verify & Import' : '验证并导入')}</button>
+          <button type="button" class="zg-primary" data-ok>${esc(isEn ? 'Verify & Pull Latest Models' : '验证并拉取最新模型')}</button>
         </div>
-        <button type="button" class="zg-link-quiet" data-to-desktop>${esc(orDesktopLbl)}</button>
+        <button type="button" class="zg-link-quiet" data-to-openrouter>${esc(zeroKeyHint)}</button>
       </div>`;
     document.body.appendChild(mask);
     const inp = mask.querySelector('.zg-key-inp');
@@ -657,10 +690,10 @@ function openDirectKeySheet(providerId, { accountId = '' } = {}) {
     const dismiss = () => { mask.remove(); reject(Object.assign(new Error('dismissed'), { code: 'DISMISSED' })); };
     mask.querySelector('[data-x]').onclick = dismiss;
     mask.addEventListener('click', e => { if (e.target === mask) dismiss(); });
-    mask.querySelector('[data-to-desktop]').onclick = async () => {
+    mask.querySelector('[data-to-openrouter]').onclick = async () => {
       mask.remove();
       try {
-        resolve(await openDesktopPairing());
+        resolve(await connectOpenRouter());
       } catch (e) {
         reject(e);
       }
@@ -670,17 +703,278 @@ function openDirectKeySheet(providerId, { accountId = '' } = {}) {
       okBtn.textContent = isEn ? 'Verifying…' : '正在验证…';
       err.classList.add('hidden');
       try {
-        const acc = await connectFn(inp.value, { accountId });
+        const acc = await connectDirectProvider(providerId, inp.value, { accountId });
         mask.remove();
         resolve(acc);
       } catch (e) {
         okBtn.disabled = false;
-        okBtn.textContent = isEn ? 'Verify & Import' : '验证并导入';
+        okBtn.textContent = isEn ? 'Verify & Pull Latest Models' : '验证并拉取最新模型';
         err.textContent = String(e?.message || e);
         err.classList.remove('hidden');
       }
     };
     okBtn.onclick = submit;
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); submit(); } });
+    setTimeout(() => inp.focus(), 50);
+  });
+}
+
+function openSmartImportSheet() {
+  const isEn = getLang() === 'en';
+  return new Promise((resolve, reject) => {
+    const mask = document.createElement('div');
+    mask.className = 'zg-sheet-mask zg-top';
+    mask.innerHTML = `
+      <div class="zg-sheet zg-pair" role="dialog" aria-modal="true" aria-label="${esc(isEn ? 'Smart Bulk Import' : '万能粘贴导入')}">
+        <div class="zg-sheet-head">
+          <h3>${esc(isEn ? 'Smart Paste & Migrate' : '⚡ 万能粘贴导入')}</h3>
+          <button type="button" class="zg-close" data-x aria-label="${esc(t('settings.close'))}"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
+        </div>
+        <p class="zg-sub">${esc(isEn
+          ? 'Paste ANY API key, a full .env file, URL|Key lines, or Cherry Studio / Chatbox JSON export. Z-Bot auto-detects and imports everything in 1 tap.'
+          : '粘贴任意 Key、整段 .env、接口|Key，或 Cherry Studio / Chatbox 导出的 JSON 配置，自动识别平台并批量导入、拉取最新模型。')}</p>
+        <textarea class="zg-textarea" rows="5" spellcheck="false" placeholder="${esc(isEn
+          ? 'Examples:\nsk-ant-... or AIza...\nDEEPSEEK_API_KEY=sk-...\nhttps://relay.example.com/v1|sk-...\nOr paste Cherry Studio / Chatbox JSON...'
+          : '支持格式举例：\n• 直接贴任意 Key（sk-ant-... / AIza... / xai-...）\n• 整段 .env（DEEPSEEK_API_KEY=sk-...）\n• 中转站|Key（https://你的域名/v1|sk-...）\n• Cherry Studio / Chatbox 导出的 JSON 配置')}"></textarea>
+        <div class="zg-detect-pills hidden"></div>
+        <p class="zg-err hidden"></p>
+        <div class="zg-row">
+          <button type="button" class="zg-primary" data-ok>${esc(isEn ? 'Detect & Import All' : '自动识别并全部导入')}</button>
+        </div>
+        <button type="button" class="zg-link-quiet" data-zero-or>${esc(isEn ? 'No API keys? Sign in with OpenRouter (zero-key) ›' : '没有 Key？用 OpenRouter 一键免 Key 授权 ›')}</button>
+      </div>`;
+    document.body.appendChild(mask);
+    const ta = mask.querySelector('.zg-textarea');
+    const pillsEl = mask.querySelector('.zg-detect-pills');
+    const err = mask.querySelector('.zg-err');
+    const okBtn = mask.querySelector('[data-ok]');
+    const dismiss = () => { mask.remove(); reject(Object.assign(new Error('dismissed'), { code: 'DISMISSED' })); };
+    mask.querySelector('[data-x]').onclick = dismiss;
+    mask.addEventListener('click', e => { if (e.target === mask) dismiss(); });
+    mask.querySelector('[data-zero-or]').onclick = async () => {
+      mask.remove();
+      try { resolve(await connectOpenRouter()); } catch (e) { reject(e); }
+    };
+    const updatePreview = () => {
+      const items = parseBulkImportInput(ta.value);
+      if (!items.length) {
+        pillsEl.classList.add('hidden');
+        pillsEl.innerHTML = '';
+        return;
+      }
+      pillsEl.classList.remove('hidden');
+      pillsEl.innerHTML = items.map(it => `<span class="zg-detect-pill">${esc(it.name || it.provider)}</span>`).join('');
+    };
+    ta.addEventListener('input', updatePreview);
+    okBtn.onclick = async () => {
+      okBtn.disabled = true;
+      okBtn.textContent = isEn ? 'Importing…' : '正在验证并导入…';
+      err.classList.add('hidden');
+      try {
+        const res = await importBulkConfig(ta.value);
+        mask.remove();
+        resolve(res.imported[0]);
+      } catch (e) {
+        okBtn.disabled = false;
+        okBtn.textContent = isEn ? 'Detect & Import All' : '自动识别并全部导入';
+        err.textContent = String(e?.message || e);
+        err.classList.remove('hidden');
+      }
+    };
+    setTimeout(() => ta.focus(), 50);
+  });
+}
+
+function openCustomRelaySheet(existingAcc = null) {
+  const isEn = getLang() === 'en';
+  let proto = existingAcc?.proto === 'anthropic' ? 'anthropic' : 'openai';
+  return new Promise((resolve, reject) => {
+    const mask = document.createElement('div');
+    mask.className = 'zg-sheet-mask zg-top';
+    mask.innerHTML = `
+      <div class="zg-sheet zg-pair" role="dialog" aria-modal="true" aria-label="${esc(isEn ? 'Custom Relay' : '自定义中转 / 网关')}">
+        <div class="zg-sheet-head">
+          <h3>${esc(isEn ? 'Custom Relay / Enterprise API' : '自定义中转 / 私有网关')}</h3>
+          <button type="button" class="zg-close" data-x aria-label="${esc(t('settings.close'))}"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
+        </div>
+        <p class="zg-sub">${esc(isEn
+          ? 'Supports New-API, One-API, LiteLLM, Azure, or self-hosted gateways (OpenAI & Anthropic protocols).'
+          : '兼容 New-API / One-API / LiteLLM / 企业网关，支持 OpenAI 与 Anthropic 双协议。')}</p>
+        <div class="zg-form-stack">
+          <input class="zg-key-inp" data-f-name type="text" placeholder="${esc(isEn ? 'Display name (e.g. Company Relay)' : '名称（选填，如：公司网关 / New-API）')}" value="${esc(existingAcc?.label || '')}">
+          <input class="zg-key-inp" data-f-url type="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://api.example.com/v1" value="${esc(existingAcc?.baseUrl || '')}">
+          <input class="zg-key-inp" data-f-key type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${esc(isEn ? 'API Key (sk-...)' : 'API Key（sk-...）')}">
+          <div class="zg-proto-seg" role="group" aria-label="Protocol">
+            <button type="button" data-proto="openai" class="${proto === 'openai' ? 'on' : ''}">${esc(isEn ? 'OpenAI Compatible' : 'OpenAI 兼容')}</button>
+            <button type="button" data-proto="anthropic" class="${proto === 'anthropic' ? 'on' : ''}">${esc(isEn ? 'Anthropic Compatible' : 'Anthropic 兼容')}</button>
+          </div>
+          <input class="zg-key-inp" data-f-model type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${esc(isEn ? 'Optional fallback model ID (e.g. gpt-6.2-astra)' : '可选：补充模型 ID（若未开放 /models 可手填）')}" value="${esc((existingAcc?.customModels || []).join(', '))}">
+        </div>
+        <p class="zg-err hidden"></p>
+        <div class="zg-row" style="margin-top:12px">
+          <button type="button" class="zg-primary" data-ok>${esc(isEn ? 'Verify & Connect' : '验证并连接')}</button>
+        </div>
+      </div>`;
+    document.body.appendChild(mask);
+    const err = mask.querySelector('.zg-err');
+    const okBtn = mask.querySelector('[data-ok]');
+    const dismiss = () => { mask.remove(); reject(Object.assign(new Error('dismissed'), { code: 'DISMISSED' })); };
+    mask.querySelector('[data-x]').onclick = dismiss;
+    mask.addEventListener('click', e => { if (e.target === mask) dismiss(); });
+    mask.querySelectorAll('[data-proto]').forEach(b => {
+      b.onclick = () => {
+        proto = b.dataset.proto === 'anthropic' ? 'anthropic' : 'openai';
+        mask.querySelectorAll('[data-proto]').forEach(x => x.classList.toggle('on', x === b));
+      };
+    });
+    okBtn.onclick = async () => {
+      okBtn.disabled = true;
+      okBtn.textContent = isEn ? 'Connecting…' : '正在验证…';
+      err.classList.add('hidden');
+      try {
+        const acc = await connectCustomRelay({
+          name: mask.querySelector('[data-f-name]').value,
+          baseUrl: mask.querySelector('[data-f-url]').value,
+          apiKey: mask.querySelector('[data-f-key]').value,
+          proto,
+          defaultModel: mask.querySelector('[data-f-model]').value,
+          accountId: existingAcc?.id || ''
+        });
+        mask.remove();
+        resolve(acc);
+      } catch (e) {
+        okBtn.disabled = false;
+        okBtn.textContent = isEn ? 'Verify & Connect' : '验证并连接';
+        err.textContent = String(e?.message || e);
+        err.classList.remove('hidden');
+      }
+    };
+    setTimeout(() => mask.querySelector('[data-f-url]').focus(), 50);
+  });
+}
+
+function openLocalScanSheet() {
+  const isEn = getLang() === 'en';
+  return new Promise((resolve, reject) => {
+    const mask = document.createElement('div');
+    mask.className = 'zg-sheet-mask zg-top';
+    mask.innerHTML = `
+      <div class="zg-sheet zg-pair" role="dialog" aria-modal="true" aria-label="${esc(isEn ? 'Local Models' : '本地模型扫描')}">
+        <div class="zg-sheet-head">
+          <h3>${esc(isEn ? 'Zero-Key Local Models' : '本地模型免 Key 一键导入')}</h3>
+          <button type="button" class="zg-close" data-x aria-label="${esc(t('settings.close'))}"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
+        </div>
+        <p class="zg-sub">${esc(isEn
+          ? 'Scanning Ollama (127.0.0.1:11434) and LM Studio (127.0.0.1:1234) on this device…'
+          : '正在自动扫描本机 Ollama（11434）与 LM Studio（1234），全程无需任何 API Key。')}</p>
+        <div class="zg-local-results"></div>
+        <p class="zg-err hidden"></p>
+        <div class="zg-form-stack" style="margin-top:12px">
+          <input class="zg-key-inp" data-local-url type="url" placeholder="http://127.0.0.1:11434/v1" value="http://127.0.0.1:11434/v1">
+        </div>
+        <div class="zg-row" style="margin-top:10px;gap:8px;display:flex">
+          <button type="button" class="zg-ghost" data-rescan>${esc(isEn ? 'Rescan ↻' : '重新扫描 ↻')}</button>
+          <button type="button" class="zg-primary" data-connect-custom-local>${esc(isEn ? 'Connect Custom Port' : '连接上方地址')}</button>
+        </div>
+      </div>`;
+    document.body.appendChild(mask);
+    const listEl = mask.querySelector('.zg-local-results');
+    const err = mask.querySelector('.zg-err');
+    const dismiss = () => { mask.remove(); reject(Object.assign(new Error('dismissed'), { code: 'DISMISSED' })); };
+    mask.querySelector('[data-x]').onclick = dismiss;
+    mask.addEventListener('click', e => { if (e.target === mask) dismiss(); });
+
+    const runScan = async () => {
+      err.classList.add('hidden');
+      listEl.innerHTML = `<div class="zg-sub" style="margin:8px 0">${esc(isEn ? 'Probing local ports…' : '正在探测本机模型服务…')}</div>`;
+      const found = await scanLocalModelServers();
+      if (!found.length) {
+        listEl.innerHTML = `<div class="zg-sub" style="margin:8px 0">${esc(isEn
+          ? 'No running Ollama or LM Studio detected yet. Start Ollama or LM Studio Local Server and tap Rescan, or connect a custom URL below.'
+          : '暂未检测到运行中的 Ollama 或 LM Studio。启动它们后点「重新扫描」，或在下方填写局域网地址连接。')}</div>`;
+        return;
+      }
+      listEl.innerHTML = found.map((srv, idx) => `
+        <button type="button" class="zg-local-row" data-pick-local="${idx}">
+          <span class="zg-txt">
+            <strong>${esc(srv.name)}</strong>
+            <span>${esc(isEn ? `${srv.models.length} models · ${srv.models.slice(0, 3).join(', ')}` : `发现 ${srv.models.length} 个模型 · ${srv.models.slice(0, 3).join(', ')}`)}</span>
+          </span>
+          ${CHEVRON}
+        </button>`).join('');
+      listEl.querySelectorAll('[data-pick-local]').forEach(btn => {
+        btn.onclick = async () => {
+          const srv = found[Number(btn.dataset.pickLocal)];
+          if (!srv) return;
+          btn.disabled = true;
+          try {
+            const acc = await connectLocalProvider(srv.provider, { baseUrl: srv.baseUrl, label: srv.name });
+            mask.remove();
+            resolve(acc);
+          } catch (e) {
+            btn.disabled = false;
+            err.textContent = String(e?.message || e);
+            err.classList.remove('hidden');
+          }
+        };
+      });
+    };
+
+    mask.querySelector('[data-rescan]').onclick = runScan;
+    mask.querySelector('[data-connect-custom-local]').onclick = async () => {
+      const url = mask.querySelector('[data-local-url]').value.trim();
+      const pid = url.includes('1234') ? 'lmstudio' : 'ollama';
+      err.classList.add('hidden');
+      try {
+        const acc = await connectLocalProvider(pid, { baseUrl: url });
+        mask.remove();
+        resolve(acc);
+      } catch (e) {
+        err.textContent = String(e?.message || e);
+        err.classList.remove('hidden');
+      }
+    };
+    runScan();
+  });
+}
+
+function openAddModelSheet(acc) {
+  const isEn = getLang() === 'en';
+  return new Promise((resolve, reject) => {
+    const mask = document.createElement('div');
+    mask.className = 'zg-sheet-mask zg-top';
+    mask.innerHTML = `
+      <div class="zg-sheet zg-pair" role="dialog" aria-modal="true">
+        <div class="zg-sheet-head">
+          <h3>${esc(isEn ? `Add Model ID · ${accountLabel(acc)}` : `补充新模型 · ${accountLabel(acc)}`)}</h3>
+          <button type="button" class="zg-close" data-x aria-label="${esc(t('settings.close'))}"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
+        </div>
+        <p class="zg-sub">${esc(isEn
+          ? 'Pin any newly released preview model or Volcengine Ark ep-... endpoint ID directly to this account.'
+          : '填入刚发布的新模型代号（如 gpt-6.2-astra / claude-fable-5-2 / ep-...），随时超前启用无需等更新。')}</p>
+        <input class="zg-key-inp" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="gpt-6.2-astra">
+        <p class="zg-err hidden"></p>
+        <div class="zg-row" style="margin-top:12px">
+          <button type="button" class="zg-primary" data-ok>${esc(isEn ? 'Add & Set Active' : '添加并设为默认')}</button>
+        </div>
+      </div>`;
+    document.body.appendChild(mask);
+    const inp = mask.querySelector('.zg-key-inp');
+    const err = mask.querySelector('.zg-err');
+    const dismiss = () => { mask.remove(); reject(Object.assign(new Error('dismissed'), { code: 'DISMISSED' })); };
+    mask.querySelector('[data-x]').onclick = dismiss;
+    mask.addEventListener('click', e => { if (e.target === mask) dismiss(); });
+    const submit = () => {
+      try {
+        const updated = addCustomModelToAccount(acc.id, inp.value, { makeDefault: true });
+        mask.remove();
+        resolve(updated);
+      } catch (e) {
+        err.textContent = String(e?.message || e);
+        err.classList.remove('hidden');
+      }
+    };
+    mask.querySelector('[data-ok]').onclick = submit;
     inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); submit(); } });
     setTimeout(() => inp.focus(), 50);
   });
