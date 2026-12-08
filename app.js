@@ -8232,12 +8232,12 @@ function openProfileSheet() {
     const curLangLabel = SUPPORTED_LANGS.find(l => l.id === getLang())?.label || '简体中文';
     const memCount = listMemories().length;
 
-    drawer.setAttribute('aria-label', '我的 Zbot');
+    drawer.setAttribute('aria-label', '我的 Z-Bot');
     drawer.innerHTML = `
       <div class="bots-head">
         <div>
-          <h3>我的 Zbot</h3>
-          <p class="prof-ver">Zbot 5.4.2</p>
+          <h3>我的 Z-Bot</h3>
+          <p class="prof-ver">Z-Bot 5.4.2</p>
         </div>
         <button type="button" class="bots-close" data-p-act="close">完成</button>
       </div>

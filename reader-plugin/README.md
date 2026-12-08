@@ -1,9 +1,9 @@
-# Zone Reader 通用多 AI 插件包（Pure Reader Core + Bridge + MCP）
+# Zone Reader — 独立多 AI 离线阅读器插件
 
-阅读器现已拆分为 **「纯净 17 模块前端内核 + 多宿主通用适配层」**，开源后无需为每个 AI 客户端单独重写阅读器即可接入：
+从 **Z-Bot** 中拆分出来的纯阅读器组件，开源后无需重写代码就能直接用或挂进其他 AI 工具：
 
-1. **Agent Harness / 命令行智能体直连（Zero-Dep Stdio MCP）**：运行 `node mcp/zone-reader-mcp.mjs`（详情与配置片段见 [SKILL.md](SKILL.md)），维护独立文件库 Vault（默认 `ZbotWorkspace/ReaderVault`，不与浏览器 IndexedDB 自动同步），支持 EPUB/TXT/MD/HTML 导入与星海知识库导出；工具 Schema 见 [mcp-tools.json](mcp-tools.json)。
-2. **网页 / 桌面端内嵌接入（`ZoneReaderBridge`）**：操作当前浏览器 IndexedDB/DOM 书库与星海视图，通过 `window.ZoneReaderBridge` 或严格 `allowedHostOrigins` + `event.source === window.parent` 校验的 iframe `postMessage` JSON-RPC 2.0 双向通信（支持反向 `host/ai_complete` 复用宿主 AI 额度，免重复配置 Key）。
-3. **直连主流国内外大模型**：`ai.js` 内置 DeepSeek / DeepSeek R1 / Kimi (Moonshot) / 通义千问 Qwen / SiliconFlow / Ollama 本地模型 / OpenAI / Claude / Gemini / Grok / OpenRouter 预设。
+- **命令行 / Agent Harness 直连**：用原生 Node 运行 `node mcp/zone-reader-mcp.mjs`（见 [SKILL.md](SKILL.md)），直接让 DeepSeek Harness、Claude Code、Codex、OpenClaw 读本地书库、建双链笔记和导出 Obsidian；工具定义见 [mcp-tools.json](mcp-tools.json)。
+- **网页 / 桌面端内嵌**：引入 `ZoneReaderBridge`（`reader-bridge.js`），通过严格来源校验的 iframe 通信直接调阅读器，也能顺带复用宿主里已经连好的 AI 模型。
+- **直连国内外模型**：`ai.js` 已自带 DeepSeek / R1、Kimi、通义千问、SiliconFlow、Ollama、OpenAI、Claude、Gemini、Grok、OpenRouter 预设。
 
-纯净内核清单见 [reader-core-manifest.json](reader-core-manifest.json)。
+核心文件列表见 [reader-core-manifest.json](reader-core-manifest.json)。

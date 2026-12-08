@@ -66,8 +66,8 @@ try {
   await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
   await page.goto(server.base);
   await page.waitForFunction(() => window.__app);
-  assert.equal(await page.title(), 'Zbot');
-  assert.equal(await page.$eval('h1', el => el.textContent), 'Zbot');
+  assert.equal(await page.title(), 'Z-Bot');
+  assert.equal(await page.$eval('h1', el => el.textContent), 'Z-Bot');
   assert.equal(await page.$eval('#auth-gate', el => el.classList.contains('hidden')), false, 'first-launch gate locks app before entry');
   assert.equal(await page.evaluate(() => document.documentElement.classList.contains('gate-locked')), true, 'main library locked until a language is chosen');
   assert.equal(await page.$('#gate-ai-later'), null, 'Zero bypass button: subscription quota import is mandatory before entry');
@@ -1430,7 +1430,7 @@ try {
       hasAiCard: !!document.querySelector('#zone-profile-mask [data-p-act="ai-cfg"]'),
       hasFakeEmailForm: !!document.querySelector('#zone-profile-mask [data-p-act="toggle-auth"], #prof-auth-form'),
       hasDupPluginsRow: !!document.querySelector('#zone-profile-mask [data-p-act="plugins"]'),
-      hasVer: /Zbot 5\.\d/.test(document.querySelector('#zone-profile-mask')?.textContent || '')
+      hasVer: /Z-Bot 5\.\d/.test(document.querySelector('#zone-profile-mask')?.textContent || '')
     };
   });
   assert.deepEqual(drawerUi, { isLeftDrawer: true, hasAiCard: true, hasFakeEmailForm: false, hasDupPluginsRow: false, hasVer: true }, 'My Zbot opens as clean left-to-right drawer with zero fake email OTP or duplicate rows');
@@ -1867,7 +1867,7 @@ try {
   await page.setOfflineMode(true); await page.reload();
   await page.waitForFunction(() => window.__app);
   assert.equal(await page.evaluate(() => document.documentElement.classList.contains('gate-locked')), false, 'offline reload stays unlocked when language + account + AI saved');
-  assert.equal(await page.title(), 'Zbot');
+  assert.equal(await page.title(), 'Z-Bot');
   report.checks.push('Offline shell reload');
   assert.deepEqual(report.errors, []); assert.deepEqual(report.externalRequests, []);
   report.passed = true;
