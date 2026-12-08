@@ -1572,14 +1572,15 @@ html.appearance-dark .cb-submit.ready{background:#F5F5F7!important;color:#111111
 .zg-sub-switch{display:inline-flex;align-items:center;gap:3px;height:28px;padding:0 11px;border-radius:999px;background:var(--app-fill,rgba(0,0,0,.055));color:var(--app-fg,#111);font-size:12.5px;font-weight:600;flex:none;white-space:nowrap}
 .zg-sub-switch svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;transition:transform .18s ease}
 .zg-sub-trigger[aria-expanded="true"] .zg-sub-switch svg{transform:rotate(180deg)}
-.zg-sub-menu{border-top:.5px solid var(--app-line,#e5e5ea);padding:6px;display:flex;flex-direction:column;gap:2px;max-height:min(46dvh,360px);overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+.zg-sub-menu{border-top:.5px solid var(--app-line,#e5e5ea);padding:6px;display:flex;flex-direction:column;gap:2px;max-height:min(46dvh,360px);overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+.zg-sub-menu::-webkit-scrollbar{display:none}
 .zg-sub-menu.hidden{display:none}
-.zg-sub-group{padding:10px 12px 4px;font-size:11.5px;font-weight:640;color:var(--app-muted,#8e8e93);letter-spacing:.02em}
+.zg-sub-group{padding:8px 12px 3px;font-size:11px;font-weight:600;color:var(--app-muted,#8e8e93);opacity:.75;letter-spacing:.02em}
 .zg-sub-group:first-child{padding-top:4px}
 .zg-sub-opt{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:48px;padding:9px 12px;border-radius:12px;background:none;text-align:left;cursor:pointer}
 .zg-sub-opt:active,.zg-sub-opt.on{background:var(--app-fill,rgba(0,0,0,.05))}
 .zg-sub-opt .zg-txt strong{font-size:14.5px;font-weight:600}
-.zg-sub-opt .zg-txt span{font-size:12px}
+.zg-sub-trigger .zg-txt span,.zg-sub-opt .zg-txt span{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .zg-sub-cta{margin-top:12px}
 .zg-plush-badge{width:34px;height:34px;border-radius:10px;flex:none;background:radial-gradient(circle at 32% 28%,#FFB14A 0%,#F0821D 68%,#D96B0C 100%);box-shadow:inset 0 1px 2px rgba(255,255,255,.45),0 3px 8px rgba(240,130,29,.24)}
 .zg-link-quiet{display:block;margin:8px auto 0;padding:8px 12px;background:none;color:var(--app-muted,#8e8e93);font-size:13.5px;font-weight:520;text-align:center}
