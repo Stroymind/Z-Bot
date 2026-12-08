@@ -57,6 +57,18 @@ const OPENROUTER = {
   base: 'https://openrouter.ai/api/v1'
 };
 
+const OPENAI = {
+  base: 'https://api.openai.com/v1'
+};
+
+const CLAUDE = {
+  base: 'https://api.anthropic.com/v1'
+};
+
+const GEMINI = {
+  base: 'https://generativelanguage.googleapis.com/v1beta/openai'
+};
+
 export const PROVIDERS = [
   {
     id: 'chatgpt',
@@ -67,6 +79,36 @@ export const PROVIDERS = [
     bg: '#0D0D0D',
     fg: '#FFFFFF',
     svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3.2a4.3 4.3 0 0 1 4.1 3 4.3 4.3 0 0 1 3.4 5.9 4.3 4.3 0 0 1-3.6 6.3 4.3 4.3 0 0 1-7.8.4 4.3 4.3 0 0 1-3.4-5.9 4.3 4.3 0 0 1 3.6-6.3A4.3 4.3 0 0 1 12 3.2z"/><path d="M9.3 9.2v5.6l4.9 2.8M14.7 14.8V9.2L9.8 6.4"/></svg>'
+  },
+  {
+    id: 'openai',
+    name: 'ChatGPT / OpenAI',
+    proto: 'openai',
+    baseUrl: OPENAI.base,
+    tools: true,
+    bg: '#0D0D0D',
+    fg: '#FFFFFF',
+    svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3.2a4.3 4.3 0 0 1 4.1 3 4.3 4.3 0 0 1 3.4 5.9 4.3 4.3 0 0 1-3.6 6.3 4.3 4.3 0 0 1-7.8.4 4.3 4.3 0 0 1-3.4-5.9 4.3 4.3 0 0 1 3.6-6.3A4.3 4.3 0 0 1 12 3.2z"/><path d="M9.3 9.2v5.6l4.9 2.8M14.7 14.8V9.2L9.8 6.4"/></svg>'
+  },
+  {
+    id: 'gemini',
+    name: 'Gemini',
+    proto: 'openai',
+    baseUrl: GEMINI.base,
+    tools: true,
+    bg: '#2563EB',
+    fg: '#FFFFFF',
+    svg: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5c.8 4.9 4.6 8.7 9.5 9.5-4.9.8-8.7 4.6-9.5 9.5-.8-4.9-4.6-8.7-9.5-9.5 4.9-.8 8.7-4.6 9.5-9.5z"/></svg>'
+  },
+  {
+    id: 'claude',
+    name: 'Claude',
+    proto: 'anthropic',
+    baseUrl: CLAUDE.base,
+    tools: true,
+    bg: '#D97757',
+    fg: '#FFFFFF',
+    svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 4v16M4 12h16M6.3 6.3l11.4 11.4M17.7 6.3L6.3 17.7"/></svg>'
   },
   {
     id: 'nanogpt',
@@ -921,6 +963,157 @@ async function fetchPoeModels(acc) {
     .map(m => ({ id: String(m.id), name: String(m.name || m.id), tools: Array.isArray(m.supported_features) ? m.supported_features.includes('tools') : true }));
 }
 
+function sanitizeDirectApiKey(raw) {
+  return String(raw || '').replace(/[\s\r\n\u200b-\u200d\ufeff]+/g, '').trim();
+}
+
+async function fetchOpenAIModels(acc) {
+  const res = await nativeGetJson(`${OPENAI.base}/models`, {
+    Authorization: `Bearer ${acc.accessToken}`,
+    Accept: 'application/json'
+  }, 15000);
+  if (res.status === 401 || res.status === 403) {
+    throw Object.assign(new Error('OpenAI API Key 无效或额度不足，请核对后重新导入。'), { code: 'AUTH_EXPIRED' });
+  }
+  if (!res.ok || !Array.isArray(res.data?.data)) {
+    throw new Error(`无法拉取 OpenAI 模型列表 (${res.status || '?'}): ${apiErrorText(res)}`);
+  }
+  const EXCLUDE_RE = /(?:embedding|whisper|tts|dall-e|audio|realtime|transcribe|moderation|sora|image|babbage|davinci|instruct|search)/i;
+  const CHAT_RE = /^(?:gpt-5|gpt-4|o1|o3|o4|chatgpt-)/i;
+  const rank = id => {
+    const low = id.toLowerCase();
+    if (/^gpt-5\b|^gpt-5-/.test(low) && !low.includes('mini') && !low.includes('nano')) return 0;
+    if (/^gpt-5/.test(low)) return 1;
+    if (/^gpt-4\.1(?!-mini|-nano)/.test(low)) return 2;
+    if (/^gpt-4\.1/.test(low)) return 3;
+    if (/^gpt-4o/.test(low)) return 4;
+    if (/^o[34]/.test(low)) return 5;
+    return 6;
+  };
+  const out = [];
+  const seen = new Set();
+  for (const m of res.data.data) {
+    const id = String(m?.id || '').trim();
+    if (!id || seen.has(id) || EXCLUDE_RE.test(id) || !CHAT_RE.test(id)) continue;
+    seen.add(id);
+    out.push({ id, name: id, tag: 'OpenAI' });
+  }
+  return out.sort((a, b) => rank(a.id) - rank(b.id));
+}
+
+async function fetchClaudeModels(acc) {
+  const res = await nativeGetJson(`${CLAUDE.base}/models?limit=100`, {
+    'x-api-key': acc.accessToken,
+    'anthropic-version': '2023-06-01',
+    'anthropic-dangerous-direct-browser-access': 'true',
+    Accept: 'application/json'
+  }, 15000);
+  if (res.status === 401 || res.status === 403) {
+    throw Object.assign(new Error('Claude API Key 无效或权限不足，请核对后重新导入。'), { code: 'AUTH_EXPIRED' });
+  }
+  if (!res.ok || !Array.isArray(res.data?.data)) {
+    throw new Error(`无法拉取 Claude 模型列表 (${res.status || '?'}): ${apiErrorText(res)}`);
+  }
+  const rank = id => {
+    const low = id.toLowerCase();
+    if (low.includes('sonnet-4')) return 0;
+    if (low.includes('opus-4')) return 1;
+    if (low.includes('haiku-4')) return 2;
+    if (low.includes('3-7-sonnet') || low.includes('3-5-sonnet')) return 3;
+    return 4;
+  };
+  return res.data.data
+    .filter(m => m?.id)
+    .map(m => ({ id: String(m.id), name: String(m.display_name || m.id), tag: 'Claude' }))
+    .sort((a, b) => rank(a.id) - rank(b.id));
+}
+
+async function fetchGeminiModels(acc) {
+  const res = await nativeGetJson(`${GEMINI.base}/models`, {
+    Authorization: `Bearer ${acc.accessToken}`,
+    Accept: 'application/json'
+  }, 15000);
+  if (res.status === 400 || res.status === 401 || res.status === 403) {
+    const msg = apiErrorText(res);
+    if (/api[_ ]?key|invalid|unauthorized|forbidden|permission/i.test(msg) || res.status !== 400) {
+      throw Object.assign(new Error('Gemini API Key 无效或未开启 Generative Language API。'), { code: 'AUTH_EXPIRED' });
+    }
+  }
+  if (!res.ok || !Array.isArray(res.data?.data)) {
+    throw new Error(`无法拉取 Gemini 模型列表 (${res.status || '?'}): ${apiErrorText(res)}`);
+  }
+  const EXCLUDE_RE = /(?:embedding|imagen|veo|aqa|tts|lyria|robotics|computer-use|image-generation|live-)/i;
+  const rank = id => {
+    const low = id.toLowerCase();
+    if (/gemini-2\.5-flash(?!-lite)/.test(low)) return 0;
+    if (/gemini-2\.5-pro/.test(low)) return 1;
+    if (/gemini-3/.test(low)) return 2;
+    if (/gemini-2\.5/.test(low)) return 3;
+    if (/gemini-2\.0/.test(low)) return 4;
+    return 5;
+  };
+  const out = [];
+  const seen = new Set();
+  for (const m of res.data.data) {
+    const rawId = String(m?.id || '').replace(/^models\//i, '').trim();
+    if (!rawId || seen.has(rawId) || EXCLUDE_RE.test(rawId)) continue;
+    if (!/^(?:gemini|gemma|learnlm)/i.test(rawId)) continue;
+    seen.add(rawId);
+    out.push({ id: rawId, name: String(m?.display_name || m?.name || rawId).replace(/^models\//i, ''), tag: 'Gemini' });
+  }
+  return out.sort((a, b) => rank(a.id) - rank(b.id));
+}
+
+async function connectDirectKeyProvider(provider, rawKey, { label, emptyError, accountId = '' } = {}) {
+  const key = sanitizeDirectApiKey(rawKey);
+  if (!key) throw new Error(emptyError || `请粘贴有效的 ${label} API Key`);
+  const prev = accountId ? getAccount(accountId) : null;
+  const id = prev?.id || `${provider}-direct`;
+  upsert({
+    id,
+    provider,
+    label,
+    accessToken: key,
+    connectedAt: prev?.connectedAt || Date.now(),
+    status: 'checking',
+    lastError: ''
+  });
+  try {
+    const verified = await refreshModels(id);
+    if (!getDefaultBinding() && verified?.models?.length) {
+      setDefaultBinding({ accountId: verified.id, model: verified.defaultModel || verified.models[0].id });
+    }
+    return verified;
+  } catch (err) {
+    if (!prev) writeAll(readAll().filter(a => a.id !== id));
+    throw err;
+  }
+}
+
+export function connectOpenAI(apiKey, opts = {}) {
+  return connectDirectKeyProvider('openai', apiKey, {
+    label: 'ChatGPT / OpenAI',
+    emptyError: '请粘贴有效的 OpenAI API Key（如 sk-...）',
+    ...opts
+  });
+}
+
+export function connectClaude(apiKey, opts = {}) {
+  return connectDirectKeyProvider('claude', apiKey, {
+    label: 'Claude',
+    emptyError: '请粘贴有效的 Anthropic API Key（如 sk-ant-...）',
+    ...opts
+  });
+}
+
+export function connectGemini(apiKey, opts = {}) {
+  return connectDirectKeyProvider('gemini', apiKey, {
+    label: 'Gemini',
+    emptyError: '请粘贴有效的 Google AI Studio API Key（如 AIza...）',
+    ...opts
+  });
+}
+
 export function parsePairingCode(raw) {
   const s = String(raw || '').trim();
   const m = s.match(/zbot1\.([A-Za-z0-9_-]+)/);
@@ -1053,6 +1246,9 @@ export async function refreshModels(accountId) {
   try {
     let models = [];
     if (acc.provider === 'chatgpt') models = await fetchChatGPTModels(acc);
+    else if (acc.provider === 'openai') models = await fetchOpenAIModels(acc);
+    else if (acc.provider === 'claude') models = await fetchClaudeModels(acc);
+    else if (acc.provider === 'gemini') models = await fetchGeminiModels(acc);
     else if (acc.provider === 'nanogpt') models = await fetchNanoGPTModels(acc);
     else if (acc.provider === 'huggingface') models = await fetchHuggingFaceModels(acc);
     else if (acc.provider === 'poe') models = await fetchPoeModels(acc);

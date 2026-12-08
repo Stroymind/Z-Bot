@@ -1,6 +1,6 @@
 import {
-  accountLabel, allModelOptions, canConnect, connectChatGPT, connectCompanionServer, connectDesktop,
-  connectHuggingFace, connectNanoGPT, connectOpenRouter, connectPoe,
+  accountLabel, allModelOptions, canConnect, connectChatGPT, connectClaude, connectCompanionServer, connectDesktop,
+  connectGemini, connectHuggingFace, connectNanoGPT, connectOpenAI, connectOpenRouter, connectPoe,
   getDefaultBinding, listAccounts, providerById, refreshModels, removeAccount, setDefaultBinding
 } from './accounts.js';
 import { getLang, t } from './i18n.js';
@@ -23,7 +23,26 @@ function buildProviderChoices(isEn, includeDesktop = true) {
       shortSub: isEn ? 'Plus / Pro subscription' : '官方网页登录 · Plus / Pro',
       desc: isEn ? 'Web sign-in · Plus / Pro quota' : '官方网页登录 · Plus / Pro 额度'
     });
+  } else {
+    list.push({
+      id: 'openai',
+      name: 'ChatGPT / OpenAI',
+      shortSub: isEn ? 'OpenAI API Key · GPT-5 / GPT-4.1' : 'OpenAI 官方直连 · GPT-5 / GPT-4.1',
+      desc: isEn ? 'Paste OpenAI Key (Plus OAuth in Android/PC app)' : '粘贴 OpenAI Key（Plus 订阅可连电脑/安卓端免 Key）'
+    });
   }
+  list.push({
+    id: 'claude',
+    name: 'Claude',
+    shortSub: isEn ? 'Anthropic direct · Sonnet / Opus' : 'Anthropic 官方直连 · Sonnet / Opus',
+    desc: isEn ? 'Anthropic direct · Works on web & mobile' : 'Anthropic 官方直连 · 网页与手机通用'
+  });
+  list.push({
+    id: 'gemini',
+    name: 'Gemini',
+    shortSub: isEn ? 'Google AI Studio · Free & paid quota' : 'Google 官方直连 · 免费 / 付费额度',
+    desc: isEn ? 'Google AI Studio · Paste AI Studio Key' : 'Google 官方直连 · 粘贴 AI Studio Key（支持免费额度）'
+  });
   if (canConnect('nanogpt')) {
     list.push({
       id: 'nanogpt',
@@ -57,9 +76,9 @@ function buildProviderChoices(isEn, includeDesktop = true) {
   if (includeDesktop) {
     list.push({
       id: 'desktop',
-      name: isEn ? 'Zbot Desktop Server' : '电脑端 Zbot 订阅',
-      shortSub: isEn ? 'Share PC Claude / Gemini / Copilot' : '共享电脑 Claude / Gemini / Copilot',
-      desc: isEn ? 'Share PC ChatGPT / Claude / Gemini / Copilot' : '共享电脑 Claude / Gemini / Copilot 订阅'
+      name: isEn ? 'Z-Bot Desktop Server' : '电脑端 Z-Bot 订阅',
+      shortSub: isEn ? 'Share PC Claude / Gemini / Copilot' : '共享电脑 Claude / Gemini / Copilot 免 Key',
+      desc: isEn ? 'Share PC ChatGPT / Claude / Gemini / Copilot' : '共享电脑 Claude / Gemini / Copilot 订阅（免 Key）'
     });
   }
   return list;
@@ -106,7 +125,7 @@ export function renderAccountPanel(container, { onChange, onError, onEnterConnec
   let busy = false;
   let localSubs = null;
   let loadingSubs = false;
-  let selectedProvider = canConnect('chatgpt') ? 'chatgpt' : 'openrouter';
+  let selectedProvider = canConnect('chatgpt') ? 'chatgpt' : 'openai';
   let pickerOpen = false;
 
   const loadSubs = async (force = false) => {
@@ -347,6 +366,9 @@ export function renderAccountPanel(container, { onChange, onError, onEnterConnec
       });
     };
     bindDirectConnect('[data-connect="chatgpt"]', () => connectChatGPT());
+    bindDirectConnect('[data-connect="openai"]', () => openDirectKeySheet('openai'));
+    bindDirectConnect('[data-connect="gemini"]', () => openDirectKeySheet('gemini'));
+    bindDirectConnect('[data-connect="claude"]', () => openDirectKeySheet('claude'));
     bindDirectConnect('[data-connect="nanogpt"]', () => connectNanoGPT());
     bindDirectConnect('[data-connect="huggingface"]', () => connectHuggingFace());
     bindDirectConnect('[data-connect="poe"]', () => connectPoe());
@@ -404,6 +426,8 @@ export function renderAccountPanel(container, { onChange, onError, onEnterConnec
         try {
           if (acc.provider === 'chatgpt' && (acc.status === 'expired' || acc.status === 'no-plan-access')) {
             await connectChatGPT({ reconsent: acc.status === 'no-plan-access', accountId: acc.id });
+          } else if (acc.provider === 'openai' || acc.provider === 'claude' || acc.provider === 'gemini') {
+            await openDirectKeySheet(acc.provider, { accountId: acc.id });
           } else if (acc.provider === 'nanogpt' && (acc.status === 'expired' || acc.status === 'error')) {
             await connectNanoGPT({ accountId: acc.id });
           } else if (acc.provider === 'huggingface' && (acc.status === 'expired' || acc.status === 'error')) {
@@ -564,6 +588,100 @@ async function openDesktopPairing() {
         err.classList.remove('hidden');
       }
     };
+    setTimeout(() => inp.focus(), 50);
+  });
+}
+
+function openDirectKeySheet(providerId, { accountId = '' } = {}) {
+  const isEn = getLang() === 'en';
+  const specs = {
+    openai: {
+      label: 'ChatGPT / OpenAI',
+      consoleUrl: 'https://platform.openai.com/api-keys',
+      placeholder: 'sk-proj-...',
+      subTxt: isEn
+        ? 'Paste your OpenAI API Key (Plus/Pro zero-key login is available in Z-Bot Android App or PC Desktop).'
+        : '粘贴 OpenAI API Key 即可直接使用（若用 ChatGPT Plus/Pro 订阅额度，可点下方连电脑或用安卓客户端免 Key）。',
+      consoleLbl: isEn ? 'Get OpenAI API Key ↗' : '去 OpenAI 控制台获取 Key ↗',
+      connectFn: connectOpenAI
+    },
+    claude: {
+      label: 'Claude',
+      consoleUrl: 'https://console.anthropic.com/settings/keys',
+      placeholder: 'sk-ant-api03-...',
+      subTxt: isEn
+        ? 'Paste your Anthropic Console API Key (stored only on this device).'
+        : '粘贴 Anthropic API Key 即可直接调用 Sonnet / Opus（密钥只存在本地设备）。',
+      consoleLbl: isEn ? 'Get Anthropic Key ↗' : '去 Anthropic 控制台获取 Key ↗',
+      connectFn: connectClaude
+    },
+    gemini: {
+      label: 'Gemini',
+      consoleUrl: 'https://aistudio.google.com/apikey',
+      placeholder: 'AIzaSy...',
+      subTxt: isEn
+        ? 'Paste your Google AI Studio Key (free quota supported, stored locally).'
+        : '粘贴 Google AI Studio API Key 即可直接调用 Gemini（支持官方免费额度，只存本地）。',
+      consoleLbl: isEn ? 'Get Free Google AI Studio Key ↗' : '去 Google AI Studio 免费领 Key ↗',
+      connectFn: connectGemini
+    }
+  };
+  const cfg = specs[providerId] || specs.gemini;
+  const { label, consoleUrl, placeholder, subTxt, consoleLbl, connectFn } = cfg;
+  const orDesktopLbl = isEn
+    ? 'Already signed into ChatGPT / Claude / Gemini on PC? Pair via Z-Bot Desktop ›'
+    : '电脑上已登录 ChatGPT / Claude / Gemini 订阅？改用免 Key 配对 ›';
+
+  return new Promise((resolve, reject) => {
+    const mask = document.createElement('div');
+    mask.className = 'zg-sheet-mask zg-top';
+    mask.innerHTML = `
+      <div class="zg-sheet zg-pair" role="dialog" aria-modal="true" aria-label="${esc(label)}">
+        <div class="zg-sheet-head">
+          <h3>${esc(isEn ? `Import ${label}` : `导入 ${label}`)}</h3>
+          <button type="button" class="zg-close" data-x aria-label="${esc(t('settings.close'))}"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
+        </div>
+        <p class="zg-sub">${esc(subTxt)}</p>
+        <input class="zg-key-inp" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${esc(placeholder)}">
+        <a class="zg-console-link" href="${esc(consoleUrl)}" target="_blank" rel="noopener noreferrer">${esc(consoleLbl)}</a>
+        <p class="zg-err hidden"></p>
+        <div class="zg-row">
+          <button type="button" class="zg-primary" data-ok>${esc(isEn ? 'Verify & Import' : '验证并导入')}</button>
+        </div>
+        <button type="button" class="zg-link-quiet" data-to-desktop>${esc(orDesktopLbl)}</button>
+      </div>`;
+    document.body.appendChild(mask);
+    const inp = mask.querySelector('.zg-key-inp');
+    const err = mask.querySelector('.zg-err');
+    const okBtn = mask.querySelector('[data-ok]');
+    const dismiss = () => { mask.remove(); reject(Object.assign(new Error('dismissed'), { code: 'DISMISSED' })); };
+    mask.querySelector('[data-x]').onclick = dismiss;
+    mask.addEventListener('click', e => { if (e.target === mask) dismiss(); });
+    mask.querySelector('[data-to-desktop]').onclick = async () => {
+      mask.remove();
+      try {
+        resolve(await openDesktopPairing());
+      } catch (e) {
+        reject(e);
+      }
+    };
+    const submit = async () => {
+      okBtn.disabled = true;
+      okBtn.textContent = isEn ? 'Verifying…' : '正在验证…';
+      err.classList.add('hidden');
+      try {
+        const acc = await connectFn(inp.value, { accountId });
+        mask.remove();
+        resolve(acc);
+      } catch (e) {
+        okBtn.disabled = false;
+        okBtn.textContent = isEn ? 'Verify & Import' : '验证并导入';
+        err.textContent = String(e?.message || e);
+        err.classList.remove('hidden');
+      }
+    };
+    okBtn.onclick = submit;
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); submit(); } });
     setTimeout(() => inp.focus(), 50);
   });
 }

@@ -149,6 +149,46 @@ globalThis.fetch = async (url, opts = {}) => {
       ]
     });
   }
+  if (url === 'https://api.openai.com/v1/models') {
+    if (opts.headers?.Authorization !== 'Bearer sk-openai-live-test') {
+      return jsonRes(401, { error: { message: 'Incorrect API key provided' } });
+    }
+    return jsonRes(200, {
+      data: [
+        { id: 'text-embedding-3-large' },
+        { id: 'gpt-4.1-mini' },
+        { id: 'gpt-5' },
+        { id: 'dall-e-3' }
+      ]
+    });
+  }
+  if (url === 'https://api.anthropic.com/v1/models?limit=100') {
+    if (opts.headers?.['x-api-key'] !== 'sk-ant-live-test') {
+      return jsonRes(401, { error: { message: 'invalid x-api-key' } });
+    }
+    assert.equal(opts.headers?.['anthropic-version'], '2023-06-01');
+    assert.equal(opts.headers?.['anthropic-dangerous-direct-browser-access'], 'true');
+    return jsonRes(200, {
+      data: [
+        { id: 'claude-3-5-haiku-20241022', display_name: 'Claude 3.5 Haiku' },
+        { id: 'claude-sonnet-4-5-20250929', display_name: 'Claude Sonnet 4.5' },
+        { id: 'claude-opus-4-1-20250805', display_name: 'Claude Opus 4.1' }
+      ]
+    });
+  }
+  if (url === 'https://generativelanguage.googleapis.com/v1beta/openai/models') {
+    if (opts.headers?.Authorization !== 'Bearer AIzaLiveTestKey') {
+      return jsonRes(401, { error: { message: 'API key not valid' } });
+    }
+    return jsonRes(200, {
+      data: [
+        { id: 'models/gemini-2.0-flash', display_name: 'Gemini 2.0 Flash' },
+        { id: 'models/text-embedding-004', display_name: 'Embedding 004' },
+        { id: 'models/gemini-2.5-pro', display_name: 'Gemini 2.5 Pro' },
+        { id: 'models/gemini-2.5-flash', display_name: 'Gemini 2.5 Flash' }
+      ]
+    });
+  }
   throw new Error(`Unexpected fetch: ${method} ${url}`);
 };
 
@@ -204,6 +244,36 @@ localMap.set('zone-ai-accounts-v1', JSON.stringify(storedList));
 const refreshedCfg = await ai.resolveCallConfig(accounts.configForBinding({ accountId: hfAcc.id, model: 'deepseek-ai/DeepSeek-V3.2' }));
 assert.equal(refreshedCfg.apiKey, 'hf_access_refreshed_333', 'Hugging Face token auto-refreshed before inference');
 assert.equal(refreshedCfg.baseUrl, 'https://router.huggingface.co/v1');
+
+// 4b. Direct OpenAI / Claude / Gemini import + live verification + invalid-key cleanup
+await assert.rejects(() => accounts.connectOpenAI('bad-key'), /OpenAI API Key 无效/);
+assert.equal(accounts.getAccount('openai-direct'), null, 'Failed initial OpenAI connect cleans up temporary account');
+const oaAcc = await accounts.connectOpenAI('  sk-openai-live-test\n');
+assert.equal(oaAcc.status, 'ready');
+assert.equal(oaAcc.models[0].id, 'gpt-5');
+assert.equal(oaAcc.models.some(m => m.id.includes('embedding') || m.id.includes('dall-e')), false);
+const oaCfg = await ai.resolveCallConfig(accounts.configForBinding({ accountId: oaAcc.id, model: 'gpt-5' }));
+assert.equal(oaCfg.proto, 'openai');
+assert.equal(oaCfg.baseUrl, 'https://api.openai.com/v1');
+
+await assert.rejects(() => accounts.connectClaude('bad-key'), /Claude API Key 无效/);
+assert.equal(accounts.getAccount('claude-direct'), null);
+const clAcc = await accounts.connectClaude('sk-ant-live-test');
+assert.equal(clAcc.status, 'ready');
+assert.equal(clAcc.models[0].id, 'claude-sonnet-4-5-20250929');
+const clCfg = await ai.resolveCallConfig(accounts.configForBinding({ accountId: clAcc.id, model: 'claude-sonnet-4-5-20250929' }));
+assert.equal(clCfg.proto, 'anthropic');
+assert.equal(clCfg.baseUrl, 'https://api.anthropic.com/v1');
+
+await assert.rejects(() => accounts.connectGemini('bad-key'), /Gemini API Key 无效/);
+assert.equal(accounts.getAccount('gemini-direct'), null);
+const gmAcc = await accounts.connectGemini('AIzaLiveTestKey');
+assert.equal(gmAcc.status, 'ready');
+assert.equal(gmAcc.models[0].id, 'gemini-2.5-flash');
+assert.equal(gmAcc.models.some(m => m.id.includes('embedding')), false);
+const gmCfg = await ai.resolveCallConfig(accounts.configForBinding({ accountId: gmAcc.id, model: 'gemini-2.5-pro' }));
+assert.equal(gmCfg.proto, 'openai');
+assert.equal(gmCfg.baseUrl, 'https://generativelanguage.googleapis.com/v1beta/openai');
 
 // 5. Live ai-bridge.mjs desktop check: 4 providers including copilot + /auth/callback SPA serving
 const realFetch = (await import('node:http')).default;

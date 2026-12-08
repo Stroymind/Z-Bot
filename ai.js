@@ -191,6 +191,9 @@ function readAccounts() {
 
 const PROVIDER_ENDPOINTS = {
   chatgpt: { baseUrl: 'https://api.openai.com/v1', proto: 'openai-responses' },
+  openai: { baseUrl: 'https://api.openai.com/v1', proto: 'openai' },
+  claude: { baseUrl: 'https://api.anthropic.com/v1', proto: 'anthropic' },
+  gemini: { baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', proto: 'openai' },
   nanogpt: { baseUrl: 'https://nano-gpt.com/api/v1', proto: 'openai' },
   huggingface: { baseUrl: 'https://router.huggingface.co/v1', proto: 'openai' },
   openrouter: { baseUrl: 'https://openrouter.ai/api/v1', proto: 'openai' },
