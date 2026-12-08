@@ -23,75 +23,60 @@ function buildProviderChoices(isEn, includeDesktop = true) {
     list.push({
       id: 'chatgpt',
       group: 'zero',
-      name: 'ChatGPT / Codex',
-      shortSub: isEn ? 'Zero-key web sign-in · Plus / Pro' : '免 Key 官方登录 · Plus / Pro 额度',
-      desc: isEn ? 'Official OAuth sign-in · Plus / Pro quota' : '官方网页免 Key 授权 · Plus / Pro 额度'
+      name: 'ChatGPT',
+      shortSub: isEn ? 'Sign in · Plus / Pro' : '官方登录 · Plus / Pro',
+      desc: isEn ? 'Sign in · Plus / Pro' : '官方登录 · Plus / Pro'
     });
   }
   list.push({
     id: 'openrouter',
     group: 'zero',
-    name: isEn ? 'OpenRouter (All Flagships · Zero-Key)' : 'OpenRouter（全模型 · 免 Key 一键授权）',
-    shortSub: isEn ? 'One-tap OAuth · GPT-6 / Claude 5 / Gemini 4 / Grok' : '官方免 Key 授权 · 直连 GPT-6 / Claude 5 / Gemini 4 / Grok',
-    desc: isEn ? 'One-tap OAuth · Live global frontier models without typing keys' : '官方一键授权免填 Key · 自动同步全球最新及未来全系旗舰'
+    name: 'OpenRouter',
+    shortSub: isEn ? 'One-tap sign-in' : '官方一键授权',
+    desc: isEn ? 'One-tap sign-in' : '官方一键授权'
   });
   if (includeDesktop) {
     list.push({
       id: 'desktop',
       group: 'zero',
-      name: isEn ? 'Z-Bot Desktop Server' : '电脑端 Z-Bot 订阅',
-      shortSub: isEn ? 'Share PC ChatGPT / Claude / Gemini / Copilot / Qwen' : '共享电脑 ChatGPT / Claude / Gemini / Copilot / Qwen（免 Key）',
-      desc: isEn ? 'Share PC ChatGPT / Claude / Gemini / Copilot / Qwen' : '共享电脑 ChatGPT / Claude / Gemini / Copilot / Qwen（免 Key）'
+      name: isEn ? 'PC Server' : '电脑端订阅',
+      shortSub: isEn ? 'Share PC subscriptions' : '共享本机已登录订阅',
+      desc: isEn ? 'Share PC subscriptions' : '共享本机已登录订阅'
     });
   }
   if (canConnect('nanogpt')) {
     list.push({
       id: 'nanogpt',
       group: 'zero',
-      name: isEn ? 'NanoGPT Subscription' : 'NanoGPT 订阅',
-      shortSub: isEn ? 'OAuth · Monthly sub + all models' : '官方免 Key 授权 · 月费订阅池 + 全模型',
-      desc: isEn ? 'OAuth sign-in · Monthly sub & models' : '官方网页免 Key 授权 · 月费订阅池 + 全系模型'
+      name: 'NanoGPT',
+      shortSub: isEn ? 'Subscription sign-in' : '官方订阅授权',
+      desc: isEn ? 'Subscription sign-in' : '官方订阅授权'
     });
   }
   if (canConnect('huggingface')) {
     list.push({
       id: 'huggingface',
       group: 'zero',
-      name: 'Hugging Face PRO',
-      shortSub: isEn ? 'OAuth · PRO monthly inference credits' : '官方免 Key 授权 · PRO 月度推理额度',
-      desc: isEn ? 'OAuth sign-in · PRO & free credits' : '官方网页免 Key 授权 · PRO 与免费推理额度'
+      name: 'Hugging Face',
+      shortSub: isEn ? 'PRO credits' : 'PRO 推理额度',
+      desc: isEn ? 'PRO credits' : 'PRO 推理额度'
     });
   }
   if (canConnect('poe')) {
     list.push({
       id: 'poe',
       group: 'zero',
-      name: isEn ? 'Poe Subscription' : 'Poe 订阅',
-      shortSub: isEn ? 'OAuth · Poe subscription points' : '官方免 Key 授权 · Poe 订阅积分',
-      desc: isEn ? 'OAuth sign-in · Subscription points' : '官方网页授权 · 直连 Poe 订阅积分'
+      name: 'Poe',
+      shortSub: isEn ? 'Subscription points' : '订阅积分',
+      desc: isEn ? 'Subscription points' : '订阅积分'
     });
   }
   list.push({
     id: 'local-scan',
     group: 'zero',
-    name: isEn ? 'Local Models (Ollama / LM Studio)' : '本地模型免 Key 一键扫描',
-    shortSub: isEn ? 'Auto-detect Ollama (:11434) & LM Studio (:1234)' : '自动识别本机 Ollama / LM Studio · 零成本离线',
-    desc: isEn ? 'Zero-key auto scan for local Ollama & LM Studio servers' : '一键扫描本机 Ollama / LM Studio，免 Key 离线直连'
-  });
-
-  list.push({
-    id: 'smart-import',
-    group: 'smart',
-    name: isEn ? 'Smart Paste / Bulk Migrate (.env · Cherry · Chatbox)' : '⚡ 万能粘贴导入（自动识别 · 批量迁移）',
-    shortSub: isEn ? 'Auto-detect any Key, .env, or Cherry Studio / Chatbox JSON' : '粘贴任意 Key / .env / Cherry Studio·Chatbox 配置，一键全导入',
-    desc: isEn ? 'Paste any key, .env, URL|Key, or Cherry Studio / Chatbox export' : '粘贴任意 Key、.env、URL|Key 或 Cherry Studio / Chatbox 导出配置'
-  });
-  list.push({
-    id: 'custom',
-    group: 'smart',
-    name: isEn ? 'Custom Relay / Enterprise Gateway' : '自定义中转 / 私有网关',
-    shortSub: isEn ? 'New-API / One-API / LiteLLM / OpenAI & Anthropic protocols' : '兼容 New-API / One-API / LiteLLM · 双协议中转',
-    desc: isEn ? 'Connect any custom OpenAI or Anthropic compatible endpoint' : '支持 OpenAI / Anthropic 双协议中转站与私有部署接口'
+    name: isEn ? 'Local Models' : '本地模型',
+    shortSub: 'Ollama · LM Studio',
+    desc: 'Ollama · LM Studio'
   });
 
   for (const spec of Object.values(DIRECT_PROVIDER_SPECS)) {
@@ -100,9 +85,24 @@ function buildProviderChoices(isEn, includeDesktop = true) {
       group: spec.group,
       name: spec.name,
       shortSub: isEn ? spec.shortSubEn : spec.shortSubZh,
-      desc: isEn ? spec.subEn : spec.subZh
+      desc: isEn ? spec.shortSubEn : spec.shortSubZh
     });
   }
+
+  list.push({
+    id: 'smart-import',
+    group: 'smart',
+    name: isEn ? 'Bulk Import' : '批量导入',
+    shortSub: 'Key · .env · JSON',
+    desc: 'Key · .env · JSON'
+  });
+  list.push({
+    id: 'custom',
+    group: 'smart',
+    name: isEn ? 'Custom API' : '自定义接口',
+    shortSub: 'OpenAI · Anthropic',
+    desc: 'OpenAI · Anthropic'
+  });
   return list;
 }
 
@@ -173,16 +173,16 @@ export function renderAccountPanel(container, { onChange, onError, onEnterConnec
       : (isEn ? `Connect ${cur.name}` : `连接 ${cur.name}`);
     const groupTitles = isEn
       ? {
-          zero: 'Zero-Key · One-Tap Login (Recommended)',
-          smart: 'Smart Migrate & Custom Gateway',
-          global: 'Global Direct API (Auto-Latest)',
-          china: 'China Frontier Direct API (Auto-Latest)'
+          zero: 'Sign in',
+          global: 'Global',
+          china: 'China',
+          smart: 'More'
         }
       : {
-          zero: '免填 API Key · 一键授权（推荐）',
-          smart: '万能迁移 & 自定义中转',
-          global: '海外前沿直连（实时拉取最新及未来版本）',
-          china: '国产主力直连（实时拉取最新及未来版本）'
+          zero: '一键授权',
+          global: '海外',
+          china: '国内',
+          smart: '更多'
         };
     let lastGroup = '';
     const menuItemsHtml = choices.map(opt => {
@@ -731,55 +731,47 @@ function openDirectKeySheet(providerId, { accountId = '' } = {}) {
       return false;
     };
 
-    const subText = inApp
-      ? (isEn
-          ? `Sign in inside ${label}'s official page — Z-Bot automatically captures the credential so you never type keys manually.`
-          : `点击下方将在应用内打开 ${label} 官方页，登录后自动识别并连接，全程无需手动填 Key。`)
-      : (isEn
-          ? `Open ${label}'s official page, sign in and copy the credential, then switch back to auto-connect.`
-          : `点下方前往 ${label} 官方页，登录复制凭证后切回 Z-Bot 自动识别连接，不用手动输入。`);
-
     const zeroKeyHint = isEn
-      ? 'Prefer zero setup? Use OpenRouter 1-Tap OAuth ›'
-      : '不想开厂商控制台？改用 OpenRouter 一键免 Key 授权 ›';
+      ? 'Sign in with OpenRouter instead ›'
+      : '或用 OpenRouter 一键授权 ›';
 
     const drawSheet = () => {
       mask.innerHTML = `
         <div class="zg-sheet zg-pair" role="dialog" aria-modal="true" aria-label="${esc(label)}">
           <div class="zg-sheet-head">
-            <h3>${esc(isEn ? `Connect ${label}` : `授权连接 ${label}`)}</h3>
+            <h3>${esc(label)}</h3>
             <button type="button" class="zg-close" data-x aria-label="${esc(t('settings.close'))}"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
           </div>
           <div class="zg-auth-hero">
             <span class="zg-ico" style="background:${esc(spec.bg || '#14171F')};color:${esc(spec.fg || '#fff')}">${spec.svg || ''}</span>
-            <p class="zg-sub" style="margin:0;text-align:left">${esc(subText)}</p>
+            <p class="zg-sub" style="margin:0;text-align:left">${esc(inApp
+              ? (isEn ? `Sign in on ${label}; Z-Bot captures the credential automatically.` : `打开 ${label} 登录后自动识别连接。`)
+              : (isEn ? `Sign in and copy the credential on ${label}, then switch back.` : `打开 ${label} 复制凭证后，切回自动连接。`))}</p>
           </div>
           ${awaitingAuth ? `
             <div class="zg-auth-status">
-              ${esc(isEn
-                ? `Opened ${label} official page. After copying your credential, switch back or tap below to connect.`
-                : `已打开 ${label} 官方页；复制凭证后切回 Z-Bot 将自动识别，也可点下方立即读取。`)}
+              ${esc(isEn ? 'Waiting for credential from clipboard…' : '已打开官方页，复制后切回将自动识别。')}
             </div>
             <button type="button" class="zg-primary" data-clip-connect ${busy ? 'disabled' : ''}>
-              ${esc(busy ? (isEn ? 'Verifying…' : '正在识别并验证…') : (isEn ? 'Auto-Capture & Connect Now' : '从剪贴板自动识别并连接'))}
+              ${esc(busy ? (isEn ? 'Connecting…' : '正在连接…') : (isEn ? 'Connect from Clipboard' : '读取剪贴板并连接'))}
             </button>
           ` : ''}
           ${hasConsole ? `
             <button type="button" class="${awaitingAuth ? 'zg-ghost' : 'zg-primary'}" data-auth-go ${busy ? 'disabled' : ''}>
               ${esc(busy && !awaitingAuth
-                ? (isEn ? 'Authorizing…' : '正在拉起官方授权…')
+                ? (isEn ? 'Authorizing…' : '正在授权…')
                 : (awaitingAuth
-                    ? (isEn ? `Reopen ${label} Page ↗` : `重新打开 ${label} 官方页 ↗`)
-                    : (isEn ? `One-Tap Authorize ${label}` : `前往 ${label} 一键授权`)))}
+                    ? (isEn ? `Open ${label} Again ↗` : `重新打开 ${label} ↗`)
+                    : (isEn ? `Continue with ${label}` : `前往 ${label} 授权`)))}
             </button>
           ` : ''}
           ${manualOpen ? `
             <div class="zg-form-stack" style="margin-top:12px">
               <input class="zg-key-inp" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${esc(spec.placeholder || 'sk-...')}">
-              <button type="button" class="zg-ghost" style="background:var(--app-fill);color:var(--app-fg);font-weight:600" data-ok ${busy ? 'disabled' : ''}>${esc(busy ? (isEn ? 'Verifying…' : '正在验证…') : (isEn ? 'Verify pasted credential' : '验证并连接'))}</button>
+              <button type="button" class="zg-ghost" style="background:var(--app-fill);color:var(--app-fg);font-weight:600" data-ok ${busy ? 'disabled' : ''}>${esc(busy ? (isEn ? 'Verifying…' : '验证中…') : (isEn ? 'Connect' : '连接'))}</button>
             </div>
           ` : `
-            <button type="button" class="zg-manual-toggle" data-toggle-manual>${esc(isEn ? 'Already copied a credential? Paste it manually ▾' : '已有授权凭证？手动粘贴连接 ▾')}</button>
+            <button type="button" class="zg-manual-toggle" data-toggle-manual>${esc(isEn ? 'Paste manually ▾' : '手动粘贴凭证 ▾')}</button>
           `}
           <p class="zg-err${errMsg ? '' : ' hidden'}">${esc(errMsg)}</p>
           <button type="button" class="zg-link-quiet" data-to-openrouter>${esc(zeroKeyHint)}</button>
@@ -858,23 +850,23 @@ function openSmartImportSheet() {
     const mask = document.createElement('div');
     mask.className = 'zg-sheet-mask zg-top';
     mask.innerHTML = `
-      <div class="zg-sheet zg-pair" role="dialog" aria-modal="true" aria-label="${esc(isEn ? 'Smart Bulk Import' : '万能粘贴导入')}">
+      <div class="zg-sheet zg-pair" role="dialog" aria-modal="true" aria-label="${esc(isEn ? 'Bulk Import' : '批量导入')}">
         <div class="zg-sheet-head">
-          <h3>${esc(isEn ? 'Smart Paste & Migrate' : '⚡ 万能粘贴导入')}</h3>
+          <h3>${esc(isEn ? 'Bulk Import' : '批量导入')}</h3>
           <button type="button" class="zg-close" data-x aria-label="${esc(t('settings.close'))}"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
         </div>
         <p class="zg-sub">${esc(isEn
-          ? 'Paste ANY API key, a full .env file, URL|Key lines, or Cherry Studio / Chatbox JSON export. Z-Bot auto-detects and imports everything in 1 tap.'
-          : '粘贴任意 Key、整段 .env、接口|Key，或 Cherry Studio / Chatbox 导出的 JSON 配置，自动识别平台并批量导入、拉取最新模型。')}</p>
+          ? 'Paste keys, .env, URL|Key, or Cherry Studio / Chatbox JSON.'
+          : '支持粘贴 Key、.env、中转地址|Key 或 Cherry Studio / Chatbox 导出配置。')}</p>
         <textarea class="zg-textarea" rows="5" spellcheck="false" placeholder="${esc(isEn
-          ? 'Examples:\nsk-ant-... or AIza...\nDEEPSEEK_API_KEY=sk-...\nhttps://relay.example.com/v1|sk-...\nOr paste Cherry Studio / Chatbox JSON...'
-          : '支持格式举例：\n• 直接贴任意 Key（sk-ant-... / AIza... / xai-...）\n• 整段 .env（DEEPSEEK_API_KEY=sk-...）\n• 中转站|Key（https://你的域名/v1|sk-...）\n• Cherry Studio / Chatbox 导出的 JSON 配置')}"></textarea>
+          ? 'sk-ant-... / DEEPSEEK_API_KEY=... / JSON'
+          : '粘贴 Key、.env 或导出 JSON')}"></textarea>
         <div class="zg-detect-pills hidden"></div>
         <p class="zg-err hidden"></p>
         <div class="zg-row">
-          <button type="button" class="zg-primary" data-ok>${esc(isEn ? 'Detect & Import All' : '自动识别并全部导入')}</button>
+          <button type="button" class="zg-primary" data-ok>${esc(isEn ? 'Import' : '识别并导入')}</button>
         </div>
-        <button type="button" class="zg-link-quiet" data-zero-or>${esc(isEn ? 'No API keys? Sign in with OpenRouter (zero-key) ›' : '没有 Key？用 OpenRouter 一键免 Key 授权 ›')}</button>
+        <button type="button" class="zg-link-quiet" data-zero-or>${esc(isEn ? 'Sign in with OpenRouter instead ›' : '或用 OpenRouter 一键授权 ›')}</button>
       </div>`;
     document.body.appendChild(mask);
     const ta = mask.querySelector('.zg-textarea');
@@ -909,7 +901,7 @@ function openSmartImportSheet() {
         resolve(res.imported[0]);
       } catch (e) {
         okBtn.disabled = false;
-        okBtn.textContent = isEn ? 'Detect & Import All' : '自动识别并全部导入';
+        okBtn.textContent = isEn ? 'Import' : '识别并导入';
         err.textContent = String(e?.message || e);
         err.classList.remove('hidden');
       }
@@ -925,14 +917,14 @@ function openCustomRelaySheet(existingAcc = null) {
     const mask = document.createElement('div');
     mask.className = 'zg-sheet-mask zg-top';
     mask.innerHTML = `
-      <div class="zg-sheet zg-pair" role="dialog" aria-modal="true" aria-label="${esc(isEn ? 'Custom Relay' : '自定义中转 / 网关')}">
+      <div class="zg-sheet zg-pair" role="dialog" aria-modal="true" aria-label="${esc(isEn ? 'Custom API' : '自定义接口')}">
         <div class="zg-sheet-head">
-          <h3>${esc(isEn ? 'Custom Relay / Enterprise API' : '自定义中转 / 私有网关')}</h3>
+          <h3>${esc(isEn ? 'Custom API' : '自定义接口')}</h3>
           <button type="button" class="zg-close" data-x aria-label="${esc(t('settings.close'))}"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
         </div>
         <p class="zg-sub">${esc(isEn
-          ? 'Supports New-API, One-API, LiteLLM, Azure, or self-hosted gateways (OpenAI & Anthropic protocols).'
-          : '兼容 New-API / One-API / LiteLLM / 企业网关，支持 OpenAI 与 Anthropic 双协议。')}</p>
+          ? 'New-API, One-API, LiteLLM, or private endpoints.'
+          : '支持 New-API、One-API 或企业私有网关。')}</p>
         <div class="zg-form-stack">
           <input class="zg-key-inp" data-f-name type="text" placeholder="${esc(isEn ? 'Display name (e.g. Company Relay)' : '名称（选填，如：公司网关 / New-API）')}" value="${esc(existingAcc?.label || '')}">
           <input class="zg-key-inp" data-f-url type="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://api.example.com/v1" value="${esc(existingAcc?.baseUrl || '')}">
@@ -992,14 +984,14 @@ function openLocalScanSheet() {
     const mask = document.createElement('div');
     mask.className = 'zg-sheet-mask zg-top';
     mask.innerHTML = `
-      <div class="zg-sheet zg-pair" role="dialog" aria-modal="true" aria-label="${esc(isEn ? 'Local Models' : '本地模型扫描')}">
+      <div class="zg-sheet zg-pair" role="dialog" aria-modal="true" aria-label="${esc(isEn ? 'Local Models' : '本地模型')}">
         <div class="zg-sheet-head">
-          <h3>${esc(isEn ? 'Zero-Key Local Models' : '本地模型免 Key 一键导入')}</h3>
+          <h3>${esc(isEn ? 'Local Models' : '本地模型')}</h3>
           <button type="button" class="zg-close" data-x aria-label="${esc(t('settings.close'))}"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
         </div>
         <p class="zg-sub">${esc(isEn
-          ? 'Scanning Ollama (127.0.0.1:11434) and LM Studio (127.0.0.1:1234) on this device…'
-          : '正在自动扫描本机 Ollama（11434）与 LM Studio（1234），全程无需任何 API Key。')}</p>
+          ? 'Ollama (11434) and LM Studio (1234).'
+          : '自动识别本机 Ollama 与 LM Studio。')}</p>
         <div class="zg-local-results"></div>
         <p class="zg-err hidden"></p>
         <div class="zg-form-stack" style="margin-top:12px">
@@ -1083,8 +1075,8 @@ function openAddModelSheet(acc) {
           <button type="button" class="zg-close" data-x aria-label="${esc(t('settings.close'))}"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
         </div>
         <p class="zg-sub">${esc(isEn
-          ? 'Pin any newly released preview model or Volcengine Ark ep-... endpoint ID directly to this account.'
-          : '填入刚发布的新模型代号（如 gpt-6.2-astra / claude-fable-5-2 / ep-...），随时超前启用无需等更新。')}</p>
+          ? 'Enter a model ID or endpoint ID.'
+          : '填写新模型代号或接入点 ID。')}</p>
         <input class="zg-key-inp" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="gpt-6.2-astra">
         <p class="zg-err hidden"></p>
         <div class="zg-row" style="margin-top:12px">
