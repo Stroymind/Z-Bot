@@ -1,7 +1,7 @@
 # Z-Bot
 
-[![Android CI](https://github.com/Stroymind/My-reader/actions/workflows/android.yml/badge.svg)](https://github.com/Stroymind/My-reader/actions/workflows/android.yml)
-[![Pages](https://github.com/Stroymind/My-reader/actions/workflows/pages.yml/badge.svg)](https://github.com/Stroymind/My-reader/actions/workflows/pages.yml)
+[![Android CI](https://github.com/Stroymind/Z-Bot/actions/workflows/android.yml/badge.svg)](https://github.com/Stroymind/Z-Bot/actions/workflows/android.yml)
+[![Pages](https://github.com/Stroymind/Z-Bot/actions/workflows/pages.yml/badge.svg)](https://github.com/Stroymind/Z-Bot/actions/workflows/pages.yml)
 
 运行在手机和电脑上的个人 AI Agent。项目最早是个纯离线电子书阅读器「我的书房」，一路迭代成现在的 **Z-Bot**，并把阅读器拆成了可直接复用的独立插件（[Zone Reader](reader-plugin/README.md)）。
 
@@ -73,4 +73,5 @@ PYTHONPATH=. pytest -q
 
 - 书库、笔记、划线和 API 密钥只存在你自己的浏览器或手机本地，不上传第三方中转；
 - Android 正式版签名可通过环境变量 `ZBOT_KEYSTORE_FILE`、`ZBOT_KEYSTORE_PASSWORD`、`ZBOT_KEY_ALIAS`、`ZBOT_KEY_PASSWORD` 覆盖，仓库里的 `shufang-release.keystore` 仅用于公开 CI 编译和测试自签。
-- 在线网页：https://stroymind.github.io/My-reader/ ｜ Android 构建：https://github.com/Stroymind/My-reader/actions/workflows/android.yml
+- 在线体验：**Z-Bot 主页** https://stroymind.github.io/Z-Bot/ ｜ **Zone Reader 无边框阅读器直达**：https://stroymind.github.io/Z-Bot/?desktop=1&reader=1
+- Android 构建：https://github.com/Stroymind/Z-Bot/actions/workflows/android.yml
