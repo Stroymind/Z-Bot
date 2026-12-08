@@ -4,6 +4,11 @@
 
 ---
 
+### `5.4.3`（2026-12-08）— 免 Key 优先万能导入中心 & 面向未来的动态模型版本
+- **免填 API Key 优先**：默认优先推荐 OpenRouter 一键 OAuth、ChatGPT Plus/Pro 网页授权、NanoGPT / Hugging Face、电脑端 5 大 CLI 订阅免 Key 共享（新增通义千问 Qwen CLI），以及本机 Ollama / LM Studio 一键自动扫描。
+- **面向未来版本，不再锁死旧清单**：移除旧版模型白名单限制，加入语义版本号解析排序（自动将 GPT-6.2、Claude 5.5 / Fable 5.2、Gemini 4、Grok 4.7、DeepSeek V4、Qwen 4、Kimi K3.1、GLM-5.3、豆包 Seed 2.1、MiniMax M4 及未来新版本置顶），每个已连账号支持随时「+ 模型」补充新发布或火山方舟 `ep-...` ID。
+- **25+ 平台全覆盖 + 万能粘贴批量迁移**：覆盖国内外主流厂商与 Perplexity / Groq / Mistral / Together / Fireworks / Cerebras / GitHub Models / 硅基流动 / 阶跃星辰；支持直接粘贴任意 Key、`.env`、`URL|Key` 或 Cherry Studio / Chatbox 导出 JSON 一键批量导入，外加 New-API / One-API OpenAI & Anthropic 双协议中转。
+
 ### `reader-universal-v1.0.0`（2026-12-07）— 阅读器拆成通用多 AI 插件 + 双轮 Codex 安全加固 + 统一 Z-Bot 品牌
 - **阅读器独立解耦**：把阅读器 17 个核心模块从 Z-Bot 平台里拆出来，无宿主环境也能独立运行并回退到本地笔记存储；补充完整防 XSS 头像过滤和真实异步保存提示。
 - **多 AI 通用接入**：新增零依赖本地 Stdio MCP 服务（`mcp/zone-reader-mcp.mjs`，7 个工具、原生 EPUB 解析、Obsidian 导出）、网页 `ZoneReaderBridge` 协议（支持反向复用宿主 AI 额度），以及 DeepSeek / R1 / Kimi / 通义千问 / SiliconFlow / Ollama 预设。

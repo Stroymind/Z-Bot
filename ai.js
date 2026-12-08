@@ -2,31 +2,34 @@ import { CLOUD_API } from './app-config.js';
 
 const KEY = 'rr-ai';
 const USAGE_KEY = 'zone-ai-usage-v2';
-const DEFAULTS = { baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-2.5-flash', apiKey: '' };
+const DEFAULTS = { baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-4-neon', apiKey: '' };
 const CLOUD_FALLBACK_DEFAULT = CLOUD_API;
 
 export const AI_PRESETS = [
-  { id: 'gemini', label: 'Gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-2.5-flash' },
-  { id: 'openai', label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4.1-mini' },
-  { id: 'codex', label: 'Codex', baseUrl: 'https://api.openai.com/v1', model: 'gpt-5.1-codex-mini' },
-  { id: 'claude', label: 'Claude', baseUrl: 'https://api.anthropic.com/v1', model: 'claude-sonnet-4-5' },
-  { id: 'deepseek', label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
-  { id: 'deepseek-r1', label: 'DeepSeek R1', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-reasoner' },
-  { id: 'moonshot', label: 'Kimi / Moonshot', baseUrl: 'https://api.moonshot.cn/v1', model: 'kimi-k2-0711-preview' },
-  { id: 'qwen', label: '通义千问 Qwen', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus' },
-  { id: 'siliconflow', label: 'SiliconFlow 硅基流动', baseUrl: 'https://api.siliconflow.cn/v1', model: 'deepseek-ai/DeepSeek-V3' },
-  { id: 'openrouter', label: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', model: 'google/gemini-2.5-flash' },
-  { id: 'grok', label: 'Grok', baseUrl: 'https://api.x.ai/v1', model: 'grok-3-mini' },
+  { id: 'gemini', label: 'Gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-4-neon' },
+  { id: 'openai', label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'gpt-6.2-sol' },
+  { id: 'codex', label: 'OpenAI Flagship', baseUrl: 'https://api.openai.com/v1', model: 'gpt-6.2-astra' },
+  { id: 'claude', label: 'Claude', baseUrl: 'https://api.anthropic.com/v1', model: 'claude-sonnet-5-5' },
+  { id: 'deepseek', label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-v4-pro' },
+  { id: 'deepseek-flash', label: 'DeepSeek Flash', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-flash' },
+  { id: 'moonshot', label: 'Kimi / Moonshot', baseUrl: 'https://api.moonshot.cn/v1', model: 'kimi-k3.1-pro' },
+  { id: 'qwen', label: '通义千问 Qwen', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen4-max' },
+  { id: 'zhipu', label: '智谱 GLM', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-5.3' },
+  { id: 'doubao', label: '豆包 / 火山方舟', baseUrl: 'https://ark.cn-beijing.volces.com/api/v3', model: 'doubao-seed-2.1-pro' },
+  { id: 'minimax', label: 'MiniMax', baseUrl: 'https://api.minimax.chat/v1', model: 'MiniMax-M4' },
+  { id: 'siliconflow', label: 'SiliconFlow 硅基流动', baseUrl: 'https://api.siliconflow.cn/v1', model: 'deepseek-ai/DeepSeek-V4' },
+  { id: 'openrouter', label: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', model: 'anthropic/claude-sonnet-5-5' },
+  { id: 'grok', label: 'Grok (xAI)', baseUrl: 'https://api.x.ai/v1', model: 'grok-4.7' },
   { id: 'groq', label: 'Groq', baseUrl: 'https://api.groq.com/openai/v1', model: 'llama-3.3-70b-versatile' },
-  { id: 'ollama', label: 'Ollama 本地模型', baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:7b' },
+  { id: 'ollama', label: 'Ollama 本地模型', baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen4-35b-a3b' },
   { id: 'codex-cli', label: 'ChatGPT 订阅服务', baseUrl: 'http://127.0.0.1:8787/v1', model: 'codex-cli', localBridge: true },
   { id: 'gemini-cli', label: 'Gemini 订阅服务', baseUrl: 'http://127.0.0.1:8787/v1', model: 'gemini-cli', localBridge: true },
   { id: 'claude-cli', label: 'Claude 订阅服务', baseUrl: 'http://127.0.0.1:8787/v1', model: 'claude-cli', localBridge: true }
 ];
 
-const NEEDS_V1_RE = /^https?:\/\/(api\.openai\.com|api\.deepseek\.com|api\.siliconflow\.cn|api\.moonshot\.cn|api\.x\.ai|openrouter\.ai\/api|api\.groq\.com\/openai|dashscope\.aliyuncs\.com\/compatible-mode)$/i;
-const NO_TEMP_MODEL_RE = /(?:^|\/)(?:o1|o3|o4|gpt-5|gpt-6|codex)/i;
-const FAST_REASONING_RE = /(?:^|\/)(?:o1|o3|o4|gpt-5|gpt-6|codex|gemini-2\.5|gemini-3)/i;
+const NEEDS_V1_RE = /^https?:\/\/(api\.openai\.com|api\.deepseek\.com|api\.siliconflow\.cn|api\.moonshot\.cn|api\.x\.ai|openrouter\.ai\/api|api\.groq\.com\/openai|dashscope\.aliyuncs\.com\/compatible-mode|api\.mistral\.ai|api\.together\.xyz|api\.cerebras\.ai|api\.minimax\.chat|api\.minimaxi\.com|api\.stepfun\.com|api\.fireworks\.ai\/inference)$/i;
+const NO_TEMP_MODEL_RE = /(?:^|\/)(?:o\d+|gpt-(?:[5-9]|\d{2,})|codex)/i;
+const FAST_REASONING_RE = /(?:^|\/)(?:o\d+|gpt-(?:[5-9]|\d{2,})|codex|gemini-(?:2\.5|[3-9]|\d{2,})|claude-(?:fable|[5-9]|\d{2,})|deepseek-(?:r|v[4-9]))/i;
 const RESPONSES_ONLY_MODEL_RE = /(?:^|\/).*codex/i;
 const unsupportedFastParamCache = new Set();
 
@@ -194,6 +197,25 @@ const PROVIDER_ENDPOINTS = {
   openai: { baseUrl: 'https://api.openai.com/v1', proto: 'openai' },
   claude: { baseUrl: 'https://api.anthropic.com/v1', proto: 'anthropic' },
   gemini: { baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', proto: 'openai' },
+  grok: { baseUrl: 'https://api.x.ai/v1', proto: 'openai' },
+  mistral: { baseUrl: 'https://api.mistral.ai/v1', proto: 'openai' },
+  perplexity: { baseUrl: 'https://api.perplexity.ai', proto: 'openai' },
+  groq: { baseUrl: 'https://api.groq.com/openai/v1', proto: 'openai' },
+  together: { baseUrl: 'https://api.together.xyz/v1', proto: 'openai' },
+  fireworks: { baseUrl: 'https://api.fireworks.ai/inference/v1', proto: 'openai' },
+  cerebras: { baseUrl: 'https://api.cerebras.ai/v1', proto: 'openai' },
+  'github-models': { baseUrl: 'https://models.inference.ai.azure.com', proto: 'openai' },
+  deepseek: { baseUrl: 'https://api.deepseek.com/v1', proto: 'openai' },
+  qwen: { baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', proto: 'openai' },
+  moonshot: { baseUrl: 'https://api.moonshot.cn/v1', proto: 'openai' },
+  zhipu: { baseUrl: 'https://open.bigmodel.cn/api/paas/v4', proto: 'openai' },
+  doubao: { baseUrl: 'https://ark.cn-beijing.volces.com/api/v3', proto: 'openai' },
+  minimax: { baseUrl: 'https://api.minimax.chat/v1', proto: 'openai' },
+  siliconflow: { baseUrl: 'https://api.siliconflow.cn/v1', proto: 'openai' },
+  stepfun: { baseUrl: 'https://api.stepfun.com/v1', proto: 'openai' },
+  ollama: { baseUrl: 'http://127.0.0.1:11434/v1', proto: 'openai' },
+  lmstudio: { baseUrl: 'http://127.0.0.1:1234/v1', proto: 'openai' },
+  custom: { baseUrl: '', proto: 'openai' },
   nanogpt: { baseUrl: 'https://nano-gpt.com/api/v1', proto: 'openai' },
   huggingface: { baseUrl: 'https://router.huggingface.co/v1', proto: 'openai' },
   openrouter: { baseUrl: 'https://openrouter.ai/api/v1', proto: 'openai' },
@@ -209,7 +231,7 @@ function defaultAccountConfig() {
   const acc = accs.find(a => a.id === binding?.accountId) || accs[0];
   const model = acc.models.some(m => m.id === binding?.model) && acc.id === binding?.accountId ? binding.model : (acc.defaultModel || acc.models[0].id);
   const ep = PROVIDER_ENDPOINTS[acc.provider] || PROVIDER_ENDPOINTS.openrouter;
-  return { accountId: acc.id, provider: acc.provider, proto: ep.proto, baseUrl: acc.baseUrl || ep.baseUrl, apiKey: acc.accessToken || '', model };
+  return { accountId: acc.id, provider: acc.provider, proto: acc.proto || ep.proto, baseUrl: acc.baseUrl || ep.baseUrl, apiKey: acc.accessToken || '', model };
 }
 
 export async function nativeGetJson(url, headers = {}, timeoutMs = 30000) {
@@ -254,21 +276,23 @@ export async function nativeGetJson(url, headers = {}, timeoutMs = 30000) {
 }
 
 const MODEL_PRICES = [
-  { re: /deepseek[-_]?reasoner|deepseek[-_]?r1/i, currency: 'CNY', inPerM: 4.0, outPerM: 16.0, label: 'DeepSeek R1' },
-  { re: /deepseek/i, currency: 'CNY', inPerM: 2.0, outPerM: 3.0, label: 'DeepSeek Chat' },
-  { re: /qwen[-_]?max/i, currency: 'CNY', inPerM: 2.4, outPerM: 9.6, label: 'Qwen Max' },
+  { re: /deepseek[-_]?v4|deepseek[-_]?reasoner|deepseek[-_]?r1/i, currency: 'CNY', inPerM: 2.0, outPerM: 8.0, label: 'DeepSeek Pro' },
+  { re: /deepseek/i, currency: 'CNY', inPerM: 1.0, outPerM: 2.5, label: 'DeepSeek' },
+  { re: /qwen.*max/i, currency: 'CNY', inPerM: 2.4, outPerM: 9.6, label: 'Qwen Max' },
   { re: /qwen/i, currency: 'CNY', inPerM: 0.8, outPerM: 2.0, label: 'Qwen' },
   { re: /glm|zhipu/i, currency: 'CNY', inPerM: 1.0, outPerM: 2.0, label: 'GLM' },
   { re: /moonshot|kimi/i, currency: 'CNY', inPerM: 2.0, outPerM: 10.0, label: 'Kimi' },
   { re: /doubao/i, currency: 'CNY', inPerM: 0.8, outPerM: 2.0, label: 'Doubao' },
-  { re: /gpt-4o-mini|gpt-4\.1-mini|gpt-4\.1-nano/i, currency: 'USD', inPerM: 0.15, outPerM: 0.60, label: 'GPT Mini' },
-  { re: /gpt-4o|gpt-4\.1|gpt-5|gpt-6/i, currency: 'USD', inPerM: 2.50, outPerM: 10.0, label: 'GPT Flagship' },
+  { re: /minimax/i, currency: 'CNY', inPerM: 1.0, outPerM: 4.0, label: 'MiniMax' },
+  { re: /gpt-.*(mini|nano|luna|terra)/i, currency: 'USD', inPerM: 0.15, outPerM: 0.60, label: 'GPT Fast' },
+  { re: /gpt-/i, currency: 'USD', inPerM: 2.50, outPerM: 10.0, label: 'GPT Flagship' },
   { re: /claude.*haiku/i, currency: 'USD', inPerM: 0.80, outPerM: 4.0, label: 'Claude Haiku' },
-  { re: /claude.*sonnet/i, currency: 'USD', inPerM: 3.0, outPerM: 15.0, label: 'Claude Sonnet' },
-  { re: /claude.*opus/i, currency: 'USD', inPerM: 15.0, outPerM: 75.0, label: 'Claude Opus' },
-  { re: /gemini.*flash/i, currency: 'USD', inPerM: 0.15, outPerM: 0.60, label: 'Gemini Flash' },
-  { re: /gemini.*pro/i, currency: 'USD', inPerM: 1.25, outPerM: 10.0, label: 'Gemini Pro' },
-  { re: /grok/i, currency: 'USD', inPerM: 3.0, outPerM: 15.0, label: 'Grok' }
+  { re: /claude.*(sonnet|sol)/i, currency: 'USD', inPerM: 3.0, outPerM: 15.0, label: 'Claude Sonnet' },
+  { re: /claude.*(opus|fable)/i, currency: 'USD', inPerM: 15.0, outPerM: 75.0, label: 'Claude Opus/Fable' },
+  { re: /gemini.*(flash|neon|hydrogen|lite)/i, currency: 'USD', inPerM: 0.15, outPerM: 0.60, label: 'Gemini Fast' },
+  { re: /gemini/i, currency: 'USD', inPerM: 1.25, outPerM: 10.0, label: 'Gemini Flagship' },
+  { re: /grok/i, currency: 'USD', inPerM: 3.0, outPerM: 15.0, label: 'Grok' },
+  { re: /sonar|perplexity/i, currency: 'USD', inPerM: 3.0, outPerM: 15.0, label: 'Perplexity' }
 ];
 
 export function getModelPricing(model = '', baseUrl = '') {
@@ -620,9 +644,19 @@ export async function complete(messages, override) {
     throw err;
   }
   const model = String(cfg.model || DEFAULTS.model).trim() || DEFAULTS.model;
-  const { url: endpoint, proto } = cfg.proto === 'openai-responses'
-    ? { url: `${String(cfg.baseUrl).replace(/\/+$/, '')}/responses`, proto: 'openai-responses' }
-    : resolveChatEndpoint(cfg.baseUrl, model);
+  let endpoint, proto;
+  if (cfg.proto === 'anthropic') {
+    const cleanBase = String(cfg.baseUrl || 'https://api.anthropic.com/v1').replace(/\/+$/, '');
+    endpoint = /\/messages$/i.test(cleanBase)
+      ? cleanBase
+      : (/\/v1$/i.test(cleanBase) ? `${cleanBase}/messages` : `${cleanBase}/v1/messages`);
+    proto = 'anthropic';
+  } else if (cfg.proto === 'openai-responses') {
+    endpoint = `${String(cfg.baseUrl).replace(/\/+$/, '')}/responses`;
+    proto = 'openai-responses';
+  } else {
+    ({ url: endpoint, proto } = resolveChatEndpoint(cfg.baseUrl, model));
+  }
   if (!/^https?:\/\//i.test(endpoint)) throw new Error('服务连接无效');
 
   const recordAndReturn = (text, reasoning, pt, ct, tt) => {

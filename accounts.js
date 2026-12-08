@@ -57,16 +57,372 @@ const OPENROUTER = {
   base: 'https://openrouter.ai/api/v1'
 };
 
-const OPENAI = {
-  base: 'https://api.openai.com/v1'
-};
+const OPENAI = { base: 'https://api.openai.com/v1' };
+const CLAUDE = { base: 'https://api.anthropic.com/v1' };
+const GEMINI = { base: 'https://generativelanguage.googleapis.com/v1beta/openai' };
 
-const CLAUDE = {
-  base: 'https://api.anthropic.com/v1'
-};
-
-const GEMINI = {
-  base: 'https://generativelanguage.googleapis.com/v1beta/openai'
+export const DIRECT_PROVIDER_SPECS = {
+  openai: {
+    id: 'openai',
+    name: 'ChatGPT / OpenAI',
+    group: 'global',
+    proto: 'openai',
+    baseUrl: 'https://api.openai.com/v1',
+    consoleUrl: 'https://platform.openai.com/api-keys',
+    placeholder: 'sk-proj-...',
+    shortSubEn: 'OpenAI direct · GPT-6.2 & latest',
+    shortSubZh: 'OpenAI 官方直连 · 自动同步 GPT-6.2 及最新',
+    subEn: 'Paste your OpenAI API Key (Plus/Pro zero-key login is available in Z-Bot Android App or PC Desktop).',
+    subZh: '粘贴 OpenAI API Key 即可直接使用（用 ChatGPT Plus/Pro 免 Key 可在安卓端直接登录或配对电脑）。',
+    consoleLblEn: 'Get OpenAI API Key ↗',
+    consoleLblZh: '去 OpenAI 控制台获取 Key ↗',
+    fallbackModels: ['gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.1-terra'],
+    bg: '#0D0D0D',
+    fg: '#FFFFFF',
+    svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3.2a4.3 4.3 0 0 1 4.1 3 4.3 4.3 0 0 1 3.4 5.9 4.3 4.3 0 0 1-3.6 6.3 4.3 4.3 0 0 1-7.8.4 4.3 4.3 0 0 1-3.4-5.9 4.3 4.3 0 0 1 3.6-6.3A4.3 4.3 0 0 1 12 3.2z"/><path d="M9.3 9.2v5.6l4.9 2.8M14.7 14.8V9.2L9.8 6.4"/></svg>'
+  },
+  claude: {
+    id: 'claude',
+    name: 'Claude',
+    group: 'global',
+    proto: 'anthropic',
+    baseUrl: 'https://api.anthropic.com/v1',
+    consoleUrl: 'https://console.anthropic.com/settings/keys',
+    placeholder: 'sk-ant-api03-...',
+    shortSubEn: 'Anthropic direct · Claude 5 / Fable',
+    shortSubZh: 'Anthropic 官方直连 · Claude 5 / Fable 实时版',
+    subEn: 'Paste your Anthropic Console API Key (stored only on this device).',
+    subZh: '粘贴 Anthropic API Key 即可直接调用最新 Claude（密钥只存在本地设备）。',
+    consoleLblEn: 'Get Anthropic Key ↗',
+    consoleLblZh: '去 Anthropic 控制台获取 Key ↗',
+    fallbackModels: ['claude-fable-5-2', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'],
+    bg: '#D97757',
+    fg: '#FFFFFF',
+    svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 4v16M4 12h16M6.3 6.3l11.4 11.4M17.7 6.3L6.3 17.7"/></svg>'
+  },
+  gemini: {
+    id: 'gemini',
+    name: 'Gemini',
+    group: 'global',
+    proto: 'openai',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    consoleUrl: 'https://aistudio.google.com/apikey',
+    placeholder: 'AIzaSy...',
+    shortSubEn: 'Google AI Studio · Gemini 4 / 3.8',
+    shortSubZh: 'Google 官方直连 · Gemini 4 / 3.8（含免费额度）',
+    subEn: 'Paste your Google AI Studio Key (free quota supported, stored locally).',
+    subZh: '粘贴 Google AI Studio API Key 即可直连（支持官方免费额度，只存本地）。',
+    consoleLblEn: 'Get Free Google AI Studio Key ↗',
+    consoleLblZh: '去 Google AI Studio 免费领 Key ↗',
+    fallbackModels: ['gemini-4-argon', 'gemini-4-neon', 'gemini-3.8-flash'],
+    bg: '#2563EB',
+    fg: '#FFFFFF',
+    svg: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5c.8 4.9 4.6 8.7 9.5 9.5-4.9.8-8.7 4.6-9.5 9.5-.8-4.9-4.6-8.7-9.5-9.5 4.9-.8 8.7-4.6 9.5-9.5z"/></svg>'
+  },
+  grok: {
+    id: 'grok',
+    name: 'Grok (xAI)',
+    group: 'global',
+    proto: 'openai',
+    baseUrl: 'https://api.x.ai/v1',
+    consoleUrl: 'https://console.x.ai/',
+    placeholder: 'xai-...',
+    shortSubEn: 'xAI direct · Grok 4.7 / 4.20',
+    shortSubZh: 'xAI 官方直连 · Grok 4.7 最新版',
+    subEn: 'Paste your xAI API Key to pull live Grok models automatically.',
+    subZh: '粘贴 xAI API Key，自动拉取最新 Grok 模型。',
+    consoleLblEn: 'Get xAI API Key ↗',
+    consoleLblZh: '去 xAI 控制台获取 Key ↗',
+    fallbackModels: ['grok-4.7', 'grok-4.20', 'grok-4-latest'],
+    bg: '#111827',
+    fg: '#FFFFFF',
+    svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 19L19 5M14 5l5 5"/></svg>'
+  },
+  perplexity: {
+    id: 'perplexity',
+    name: 'Perplexity',
+    group: 'global',
+    proto: 'openai',
+    baseUrl: 'https://api.perplexity.ai',
+    consoleUrl: 'https://www.perplexity.ai/settings/api',
+    placeholder: 'pplx-...',
+    shortSubEn: 'Live web search · Sonar Pro',
+    shortSubZh: '自带实时联网搜索 · Sonar Pro',
+    subEn: 'Paste your Perplexity Sonar API Key for built-in web-grounded answers.',
+    subZh: '粘贴 Perplexity API Key，支持自带联网检索的 Sonar 模型。',
+    consoleLblEn: 'Get Perplexity Key ↗',
+    consoleLblZh: '去 Perplexity 获取 Key ↗',
+    fallbackModels: ['sonar-pro', 'sonar-reasoning-pro', 'sonar'],
+    bg: '#1FB8CD',
+    fg: '#FFFFFF',
+    svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.2-4.2"/></svg>'
+  },
+  mistral: {
+    id: 'mistral',
+    name: 'Mistral AI',
+    group: 'global',
+    proto: 'openai',
+    baseUrl: 'https://api.mistral.ai/v1',
+    consoleUrl: 'https://console.mistral.ai/api-keys/',
+    placeholder: '...',
+    shortSubEn: 'Mistral Large / Codestral / Magistral',
+    shortSubZh: '欧洲旗舰 · Mistral Large / Codestral',
+    subEn: 'Paste your Mistral API Key to pull all latest models.',
+    subZh: '粘贴 Mistral API Key，自动拉取全部最新模型。',
+    consoleLblEn: 'Get Mistral Key ↗',
+    consoleLblZh: '去 Mistral 控制台获取 Key ↗',
+    fallbackModels: ['mistral-large-latest', 'magistral-medium-latest', 'codestral-latest'],
+    bg: '#FA520F',
+    fg: '#FFFFFF',
+    svg: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="5" width="4" height="14"/><rect x="10" y="9" width="4" height="10"/><rect x="16" y="5" width="4" height="14"/></svg>'
+  },
+  groq: {
+    id: 'groq',
+    name: 'Groq',
+    group: 'global',
+    proto: 'openai',
+    baseUrl: 'https://api.groq.com/openai/v1',
+    consoleUrl: 'https://console.groq.com/keys',
+    placeholder: 'gsk_...',
+    shortSubEn: 'Ultra-fast LPU inference (free tier)',
+    shortSubZh: '极速 LPU 推理 · 含免费额度',
+    subEn: 'Paste your Groq API Key for millisecond responses (free tier included).',
+    subZh: '粘贴 Groq API Key，毫秒级超快响应（支持免费额度）。',
+    consoleLblEn: 'Get Free Groq Key ↗',
+    consoleLblZh: '去 Groq 免费领 Key ↗',
+    fallbackModels: ['llama-3.3-70b-versatile', 'qwen/qwen3-32b'],
+    bg: '#F55036',
+    fg: '#FFFFFF',
+    svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M13 3L5 14h6l-1 7 9-11h-6l0-7z"/></svg>'
+  },
+  together: {
+    id: 'together',
+    name: 'Together AI',
+    group: 'global',
+    proto: 'openai',
+    baseUrl: 'https://api.together.xyz/v1',
+    consoleUrl: 'https://api.together.xyz/settings/api-keys',
+    placeholder: '...',
+    shortSubEn: 'Fast open-weight & frontier cluster',
+    shortSubZh: '全球开源旗舰推理集群',
+    subEn: 'Paste your Together AI Key to access DeepSeek / Qwen / Llama models.',
+    subZh: '粘贴 Together AI Key，一键拉取全球热门开源旗舰。',
+    consoleLblEn: 'Get Together Key ↗',
+    consoleLblZh: '去 Together 获取 Key ↗',
+    fallbackModels: ['deepseek-ai/DeepSeek-V3', 'Qwen/Qwen3-235B-A22B-Instruct'],
+    bg: '#0F62FE',
+    fg: '#FFFFFF',
+    svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="9" cy="12" r="4.5"/><circle cx="15" cy="12" r="4.5"/></svg>'
+  },
+  fireworks: {
+    id: 'fireworks',
+    name: 'Fireworks AI',
+    group: 'global',
+    proto: 'openai',
+    baseUrl: 'https://api.fireworks.ai/inference/v1',
+    consoleUrl: 'https://fireworks.ai/account/api-keys',
+    placeholder: 'fw_...',
+    shortSubEn: 'High-speed serverless open models',
+    shortSubZh: '高吞吐低延迟开源模型平台',
+    subEn: 'Paste your Fireworks API Key.',
+    subZh: '粘贴 Fireworks API Key 即可使用。',
+    consoleLblEn: 'Get Fireworks Key ↗',
+    consoleLblZh: '去 Fireworks 获取 Key ↗',
+    fallbackModels: ['accounts/fireworks/models/deepseek-v3', 'accounts/fireworks/models/llama-v3p3-70b-instruct'],
+    bg: '#6D28D9',
+    fg: '#FFFFFF',
+    svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v4M12 17v4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M3 12h4M17 12h4M4.9 19.1l2.8-2.8M16.3 7.7l2.8-2.8"/></svg>'
+  },
+  cerebras: {
+    id: 'cerebras',
+    name: 'Cerebras',
+    group: 'global',
+    proto: 'openai',
+    baseUrl: 'https://api.cerebras.ai/v1',
+    consoleUrl: 'https://cloud.cerebras.ai/',
+    placeholder: 'csk-...',
+    shortSubEn: '2,000+ tok/s wafer-scale inference',
+    shortSubZh: '晶圆级超高速推理 · 免费额度',
+    subEn: 'Paste your Cerebras API Key for ultra-fast generation.',
+    subZh: '粘贴 Cerebras Key，体验每秒千 token 级推理。',
+    consoleLblEn: 'Get Cerebras Key ↗',
+    consoleLblZh: '去 Cerebras 获取 Key ↗',
+    fallbackModels: ['qwen-3-235b-a22b', 'llama-3.3-70b'],
+    bg: '#EA580C',
+    fg: '#FFFFFF',
+    svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg>'
+  },
+  'github-models': {
+    id: 'github-models',
+    name: 'GitHub Models',
+    group: 'global',
+    proto: 'openai',
+    baseUrl: 'https://models.inference.ai.azure.com',
+    consoleUrl: 'https://github.com/settings/tokens',
+    placeholder: 'github_pat_... 或 ghp_...',
+    shortSubEn: 'Free quota with any GitHub token',
+    shortSubZh: 'GitHub 账号即可白嫖主流旗舰',
+    subEn: 'Paste a GitHub PAT (with models:read) to use GPT / Claude / DeepSeek quotas via GitHub.',
+    subZh: '粘贴 GitHub Token（带 models 权限），即可免费体验多家主流模型。',
+    consoleLblEn: 'Create GitHub Token ↗',
+    consoleLblZh: '去 GitHub 创建 Token ↗',
+    fallbackModels: ['gpt-4.1', 'DeepSeek-R1', 'Llama-3.3-70B-Instruct'],
+    bg: '#24292F',
+    fg: '#FFFFFF',
+    svg: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.2a9.8 9.8 0 0 0-3.1 19.1c.5.1.7-.2.7-.5v-1.8c-2.8.6-3.4-1.2-3.4-1.2-.5-1.1-1.1-1.4-1.1-1.4-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.3 1.1 2.9.8.1-.6.3-1.1.6-1.3-2.2-.3-4.6-1.1-4.6-5 0-1.1.4-2 1-2.7-.1-.3-.5-1.3.1-2.7 0 0 .8-.3 2.7 1a9.4 9.4 0 0 1 5 0c1.9-1.3 2.7-1 2.7-1 .6 1.4.2 2.4.1 2.7.7.7 1 1.6 1 2.7 0 3.9-2.4 4.7-4.6 5 .4.3.7.9.7 1.9v2.8c0 .3.2.6.7.5A9.8 9.8 0 0 0 12 2.2z"/></svg>'
+  },
+  deepseek: {
+    id: 'deepseek',
+    name: 'DeepSeek',
+    group: 'china',
+    proto: 'openai',
+    baseUrl: 'https://api.deepseek.com/v1',
+    consoleUrl: 'https://platform.deepseek.com/api_keys',
+    placeholder: 'sk-...',
+    shortSubEn: 'DeepSeek V4 Pro / Flash · Native direct',
+    shortSubZh: '深度求索直连 · V4 Pro / Flash 实时版',
+    subEn: 'Paste your DeepSeek API Key to pull live DeepSeek models.',
+    subZh: '粘贴 DeepSeek API Key，自动同步最新 DeepSeek 全系模型。',
+    consoleLblEn: 'Get DeepSeek Key ↗',
+    consoleLblZh: '去 DeepSeek 开放平台领 Key ↗',
+    fallbackModels: ['deepseek-v4-pro', 'deepseek-flash'],
+    bg: '#4D6BFE',
+    fg: '#FFFFFF',
+    svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 13c2.5-5 6.5-7 11-5 2.5 1.1 4 3.4 5 5-2 4-6 6-10.5 5C6.5 17.3 4.8 15.2 4 13z"/><circle cx="14.5" cy="11.5" r="1.2" fill="currentColor"/></svg>'
+  },
+  qwen: {
+    id: 'qwen',
+    name: '通义千问 Qwen',
+    group: 'china',
+    proto: 'openai',
+    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    consoleUrl: 'https://bailian.console.aliyun.com/?apiKey=1',
+    placeholder: 'sk-...',
+    shortSubEn: 'Alibaba Bailian · Qwen4 Max / Flash',
+    shortSubZh: '阿里云百炼 · 通义千问 Qwen4 最新系',
+    subEn: 'Paste your Alibaba Cloud DashScope / Bailian Key.',
+    subZh: '粘贴阿里云百炼 DashScope API Key 即可使用（含免费额度）。',
+    consoleLblEn: 'Get Bailian Qwen Key ↗',
+    consoleLblZh: '去阿里云百炼获取 Key ↗',
+    fallbackModels: ['qwen4-max', 'qwen4-35b-a3b', 'qwen3.8-flash'],
+    bg: '#6366F1',
+    fg: '#FFFFFF',
+    svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polygon points="12 3 20 7.5 20 16.5 12 21 4 16.5 4 7.5"/><circle cx="12" cy="12" r="2.5"/></svg>'
+  },
+  moonshot: {
+    id: 'moonshot',
+    name: 'Kimi (Moonshot)',
+    group: 'china',
+    proto: 'openai',
+    baseUrl: 'https://api.moonshot.cn/v1',
+    consoleUrl: 'https://platform.moonshot.cn/console/api-keys',
+    placeholder: 'sk-...',
+    shortSubEn: 'Moonshot AI · Kimi K3.1 Pro (1M context)',
+    shortSubZh: '月之暗面直连 · Kimi K3.1 Pro 超长文本',
+    subEn: 'Paste your Moonshot / Kimi API Key.',
+    subZh: '粘贴 Moonshot API Key，直连 Kimi 最新 K3.1 系列。',
+    consoleLblEn: 'Get Kimi API Key ↗',
+    consoleLblZh: '去 Kimi 开放平台获取 Key ↗',
+    fallbackModels: ['kimi-k3.1-pro', 'kimi-k3.1-pro-highspeed', 'kimi-k3'],
+    bg: '#16181D',
+    fg: '#FFFFFF',
+    svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M7 4v16M17 4l-7.5 8L17 20"/></svg>'
+  },
+  zhipu: {
+    id: 'zhipu',
+    name: '智谱 GLM',
+    group: 'china',
+    proto: 'openai',
+    baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+    consoleUrl: 'https://open.bigmodel.cn/usercenter/apikeys',
+    placeholder: 'xxxx.yyyy...',
+    shortSubEn: 'Zhipu AI · GLM-5.3 / Flash (free tier)',
+    shortSubZh: '智谱开放平台 · GLM-5.3 / Flash 免费版',
+    subEn: 'Paste your Zhipu BigModel API Key.',
+    subZh: '粘贴智谱开放平台 API Key，支持 Flash 免费与 GLM-5.3 旗舰。',
+    consoleLblEn: 'Get Zhipu GLM Key ↗',
+    consoleLblZh: '去智谱开放平台获取 Key ↗',
+    fallbackModels: ['glm-5.3', 'glm-5.3-flash', 'glm-5.3-flashx'],
+    bg: '#2563EB',
+    fg: '#FFFFFF',
+    svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6h14L5 18h14"/></svg>'
+  },
+  doubao: {
+    id: 'doubao',
+    name: '豆包 / 火山方舟',
+    group: 'china',
+    proto: 'openai',
+    baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
+    consoleUrl: 'https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey',
+    placeholder: 'Volcengine Ark Key...',
+    shortSubEn: 'ByteDance Ark · Doubao Seed 2.1',
+    shortSubZh: '字节火山方舟 · Doubao Seed 2.1',
+    subEn: 'Paste your Volcengine Ark API Key (you can also add ep-... inference IDs anytime).',
+    subZh: '粘贴火山方舟 API Key（若使用推理接入点可在添加后点「+ 模型」填入 ep-... ID）。',
+    consoleLblEn: 'Get Ark API Key ↗',
+    consoleLblZh: '去火山方舟获取 Key ↗',
+    fallbackModels: ['doubao-seed-2.1-pro', 'doubao-seed-2.1-turbo'],
+    bg: '#06B6D4',
+    fg: '#FFFFFF',
+    svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="6" width="16" height="12" rx="6"/><circle cx="9" cy="12" r="1.3" fill="currentColor"/><circle cx="15" cy="12" r="1.3" fill="currentColor"/></svg>'
+  },
+  minimax: {
+    id: 'minimax',
+    name: 'MiniMax',
+    group: 'china',
+    proto: 'openai',
+    baseUrl: 'https://api.minimax.chat/v1',
+    consoleUrl: 'https://platform.minimaxi.com/user-center/basic-information/interface-key',
+    placeholder: 'eyJ... 或 sk-...',
+    shortSubEn: 'MiniMax M4 / M3.1-Flash (1M context)',
+    shortSubZh: 'MiniMax 官方直连 · M4 / M3.1',
+    subEn: 'Paste your MiniMax API Key.',
+    subZh: '粘贴 MiniMax 开放平台 API Key 即可使用。',
+    consoleLblEn: 'Get MiniMax Key ↗',
+    consoleLblZh: '去 MiniMax 获取 Key ↗',
+    fallbackModels: ['MiniMax-M4', 'MiniMax-M3.1-Flash', 'MiniMax-M3'],
+    bg: '#EC4899',
+    fg: '#FFFFFF',
+    svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4 18V6l4.5 6L13 6v12M17 18V8l3 4"/></svg>'
+  },
+  siliconflow: {
+    id: 'siliconflow',
+    name: 'SiliconFlow 硅基流动',
+    group: 'china',
+    proto: 'openai',
+    baseUrl: 'https://api.siliconflow.cn/v1',
+    consoleUrl: 'https://cloud.siliconflow.cn/account/ak',
+    placeholder: 'sk-...',
+    shortSubEn: 'One Key for DeepSeek / Qwen / GLM',
+    shortSubZh: '国内高速聚合 · DeepSeek / Qwen / GLM 一站通',
+    subEn: 'Paste your SiliconFlow API Key to pull 100+ domestic & open models.',
+    subZh: '粘贴硅基流动 API Key，直连国内全系开源及免费推理模型。',
+    consoleLblEn: 'Get SiliconFlow Key ↗',
+    consoleLblZh: '去硅基流动领免费额度 Key ↗',
+    fallbackModels: ['deepseek-ai/DeepSeek-V4', 'Qwen/Qwen4-35B-A3B'],
+    bg: '#7C3AED',
+    fg: '#FFFFFF',
+    svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9c3-3 7-3 10 0s7 3 6 0M4 15c3-3 7-3 10 0s7 3 6 0"/></svg>'
+  },
+  stepfun: {
+    id: 'stepfun',
+    name: '阶跃星辰 StepFun',
+    group: 'china',
+    proto: 'openai',
+    baseUrl: 'https://api.stepfun.com/v1',
+    consoleUrl: 'https://platform.stepfun.com/interface-key',
+    placeholder: '...',
+    shortSubEn: 'Step-2 / Step-3 multimodal reasoning',
+    shortSubZh: '阶跃星辰直连 · Step 系列多模态推理',
+    subEn: 'Paste your StepFun API Key.',
+    subZh: '粘贴阶跃星辰 API Key 即可调用最新 Step 模型。',
+    consoleLblEn: 'Get StepFun Key ↗',
+    consoleLblZh: '去阶跃星辰获取 Key ↗',
+    fallbackModels: ['step-2-16k', 'step-1-flash'],
+    bg: '#0EA5E9',
+    fg: '#FFFFFF',
+    svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4 18h6v-5h5V8h5"/></svg>'
+  }
 };
 
 export const PROVIDERS = [
@@ -78,37 +434,47 @@ export const PROVIDERS = [
     tools: true,
     bg: '#0D0D0D',
     fg: '#FFFFFF',
-    svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3.2a4.3 4.3 0 0 1 4.1 3 4.3 4.3 0 0 1 3.4 5.9 4.3 4.3 0 0 1-3.6 6.3 4.3 4.3 0 0 1-7.8.4 4.3 4.3 0 0 1-3.4-5.9 4.3 4.3 0 0 1 3.6-6.3A4.3 4.3 0 0 1 12 3.2z"/><path d="M9.3 9.2v5.6l4.9 2.8M14.7 14.8V9.2L9.8 6.4"/></svg>'
+    svg: DIRECT_PROVIDER_SPECS.openai.svg
   },
+  ...Object.values(DIRECT_PROVIDER_SPECS).map(s => ({
+    id: s.id,
+    name: s.name,
+    proto: s.proto,
+    baseUrl: s.baseUrl,
+    tools: true,
+    bg: s.bg,
+    fg: s.fg,
+    svg: s.svg
+  })),
   {
-    id: 'openai',
-    name: 'ChatGPT / OpenAI',
+    id: 'ollama',
+    name: 'Ollama 本地模型',
     proto: 'openai',
-    baseUrl: OPENAI.base,
+    baseUrl: 'http://127.0.0.1:11434/v1',
     tools: true,
-    bg: '#0D0D0D',
+    bg: '#18181B',
     fg: '#FFFFFF',
-    svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3.2a4.3 4.3 0 0 1 4.1 3 4.3 4.3 0 0 1 3.4 5.9 4.3 4.3 0 0 1-3.6 6.3 4.3 4.3 0 0 1-7.8.4 4.3 4.3 0 0 1-3.4-5.9 4.3 4.3 0 0 1 3.6-6.3A4.3 4.3 0 0 1 12 3.2z"/><path d="M9.3 9.2v5.6l4.9 2.8M14.7 14.8V9.2L9.8 6.4"/></svg>'
+    svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><ellipse cx="12" cy="14" rx="6.5" ry="6"/><circle cx="9.5" cy="13" r="1" fill="currentColor"/><circle cx="14.5" cy="13" r="1" fill="currentColor"/><path d="M9 8.5L8 5.5M15 8.5l1-3"/></svg>'
   },
   {
-    id: 'gemini',
-    name: 'Gemini',
+    id: 'lmstudio',
+    name: 'LM Studio 本地模型',
     proto: 'openai',
-    baseUrl: GEMINI.base,
+    baseUrl: 'http://127.0.0.1:1234/v1',
     tools: true,
-    bg: '#2563EB',
+    bg: '#4338CA',
     fg: '#FFFFFF',
-    svg: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5c.8 4.9 4.6 8.7 9.5 9.5-4.9.8-8.7 4.6-9.5 9.5-.8-4.9-4.6-8.7-9.5-9.5 4.9-.8 8.7-4.6 9.5-9.5z"/></svg>'
+    svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="4" y="5" width="16" height="14" rx="3"/><path d="M8 10h8M8 14h5"/></svg>'
   },
   {
-    id: 'claude',
-    name: 'Claude',
-    proto: 'anthropic',
-    baseUrl: CLAUDE.base,
+    id: 'custom',
+    name: '自定义中转 / 网关',
+    proto: 'openai',
+    baseUrl: '',
     tools: true,
-    bg: '#D97757',
+    bg: '#374151',
     fg: '#FFFFFF',
-    svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 4v16M4 12h16M6.3 6.3l11.4 11.4M17.7 6.3L6.3 17.7"/></svg>'
+    svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M4 7h10M18 7h2M4 12h4M12 12h8M4 17h12M20 17h0"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="17" r="2"/></svg>'
   },
   {
     id: 'nanogpt',
@@ -142,7 +508,7 @@ export const PROVIDERS = [
   },
   {
     id: 'desktop',
-    name: 'Zbot Server',
+    name: 'Z-Bot Server',
     proto: 'openai',
     baseUrl: 'http://127.0.0.1:8787/v1',
     tools: false,
@@ -261,7 +627,7 @@ export function configForBinding(binding, botMeta = null) {
   return {
     accountId: acc.id,
     provider: acc.provider,
-    proto: p?.proto || 'openai',
+    proto: acc.proto || p?.proto || 'openai',
     baseUrl: acc.baseUrl || p?.baseUrl || '',
     apiKey: acc.accessToken || '',
     model: binding.model,
@@ -284,7 +650,7 @@ async function resolveCallConfig(cfg) {
   return {
     ...cfg,
     provider: acc.provider,
-    proto: p?.proto || cfg.proto,
+    proto: acc.proto || p?.proto || cfg.proto,
     baseUrl: acc.baseUrl || p?.baseUrl || cfg.baseUrl,
     apiKey: acc.accessToken || ''
   };
@@ -595,8 +961,8 @@ async function finishOpenRouter(code, verifier) {
 }
 
 const OPENROUTER_FEATURED = [
-  'anthropic/claude-sonnet', 'anthropic/claude-opus', 'openai/gpt-5', 'google/gemini-2.5-pro',
-  'google/gemini-2.5-flash', 'deepseek/deepseek', 'x-ai/grok', 'qwen/qwen3', 'moonshotai/kimi'
+  'openai/gpt-', 'anthropic/claude', 'google/gemini', 'deepseek/',
+  'x-ai/grok', 'qwen/', 'moonshotai/kimi', 'z-ai/glm', 'minimax/'
 ];
 
 async function fetchOpenRouterModels(acc) {
@@ -605,17 +971,18 @@ async function fetchOpenRouterModels(acc) {
   const models = res.data.data
     .filter(m => m?.id && (m.architecture?.output_modalities || ['text']).includes('text'))
     .map(m => {
-      const featured = OPENROUTER_FEATURED.findIndex(p => m.id.startsWith(p));
+      const low = String(m.id).toLowerCase();
+      const featured = OPENROUTER_FEATURED.findIndex(p => low.startsWith(p));
       const tools = Array.isArray(m.supported_parameters) ? m.supported_parameters.includes('tools') : false;
       return { id: m.id, name: m.name || m.id, tag: m.id.endsWith(':free') ? 'free' : '', rank: featured < 0 ? 99 : featured, tools };
     });
-  models.sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name));
+  models.sort((a, b) => a.rank - b.rank || compareModelsByFreshness(a, b));
   return models.map(({ rank, ...m }) => m);
 }
 
 const NANOGPT_FEATURED = [
-  'deepseek/', 'qwen/', 'moonshotai/', 'kimi', 'z-ai/glm', 'anthropic/claude',
-  'claude-', 'google/gemini', 'gemini-', 'openai/gpt-5', 'gpt-5', 'x-ai/grok', 'grok-', 'meta-llama/', 'mistralai/'
+  'deepseek/', 'qwen/', 'moonshotai/', 'kimi', 'z-ai/glm', 'minimax/',
+  'anthropic/claude', 'claude-', 'google/gemini', 'gemini-', 'openai/gpt-', 'gpt-', 'x-ai/grok', 'grok-', 'meta-llama/', 'mistralai/'
 ];
 
 export async function connectNanoGPT({ accountId = '' } = {}) {
@@ -751,7 +1118,12 @@ async function fetchNanoGPTModels(acc) {
     });
   }
   const models = [...byId.values()];
-  models.sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name));
+  models.sort((a, b) => {
+    const aSub = a.tag === 'sub' ? 0 : 1;
+    const bSub = b.tag === 'sub' ? 0 : 1;
+    if (aSub !== bSub) return aSub - bSub;
+    return compareModelsByFreshness(a, b);
+  });
   return models.map(({ rank, ...m }) => m);
 }
 
@@ -898,7 +1270,7 @@ async function fetchHuggingFaceModels(acc) {
       const hasFree = Array.isArray(m.providers) ? m.providers.some(p => p?.status === 'live' && p?.is_free) : false;
       return { id: String(m.id), name: String(m.id), tag: hasFree ? 'free' : '', tools, rank: feat < 0 ? 50 : feat };
     });
-  models.sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name));
+  models.sort((a, b) => a.rank - b.rank || compareModelsByFreshness(a, b));
   return models.map(({ rank, ...m }) => m);
 }
 
@@ -967,6 +1339,58 @@ function sanitizeDirectApiKey(raw) {
   return String(raw || '').replace(/[\s\r\n\u200b-\u200d\ufeff]+/g, '').trim();
 }
 
+const NON_CHAT_MODEL_RE = /(?:embedding|embed[-_]|rerank|whisper|tts|speech[-_]|dall-e|gpt-image|image-gen|imagen|veo|sora|seedance|lyria|realtime|transcribe|moderation|aqa|robotics|babbage|davinci|instruct(?:ion)?$|(?:^|[-_])audio(?:[-_]|$)|live-preview|computer-use)/i;
+
+export function parseModelVersion(modelId) {
+  const s = String(modelId || '')
+    .toLowerCase()
+    .replace(/[-_]\d{6,8}(?=$|[-_.])/g, '')
+    .replace(/(?:^|[-_/])a?\d+[bmk](?=$|[-_/.])/g, '')
+    .replace(/:(?:free|latest|beta|preview|exacto|thinking)$/g, '');
+  const m = s.match(/(?:gpt|claude[^0-9]*|gemini|grok|glm|qwen|kimi[-_]?k|minimax[-_]?m|deepseek[-_]?v|seed|step|llama|mistral|sonar)[-._ ]*v?(\d{1,3})(?:[._-](\d{1,2}))?(?:[._-](\d{1,2}))?/i)
+    || s.match(/(?:^|[-_/v])(\d{1,2})(?:\.(\d{1,2}))?(?:\.(\d{1,2}))?(?=$|[-_/a-z])/i);
+  if (!m) {
+    if (/deepseek[-_]?flash/i.test(s)) return [4, 0, 0];
+    return [0, 0, 0];
+  }
+  return [Number(m[1] || 0), Number(m[2] || 0), Number(m[3] || 0)];
+}
+
+function modelTierScore(id) {
+  const low = String(id || '').toLowerCase();
+  if (/(?:^|[-_./])(astra|fable|opus|max|pro|argon|reasoner|thinking|ultra|large|default|auto)(?=$|[-_./:])/.test(low)) return 4;
+  if (/(?:^|[-_./])(sol|sonnet|carbon|plus|medium|highspeed|chat|versatile)(?=$|[-_./:])/.test(low)) return 3;
+  if (/(?:^|[-_./])(terra|neon|flash|turbo|haiku|mini|small)(?=$|[-_./:])/.test(low)) return 2;
+  if (/(?:^|[-_./])(hydrogen|lite|nano|luna|flashx|instant)(?=$|[-_./:])/.test(low)) return 1;
+  return 2;
+}
+
+export function compareModelsByFreshness(a, b) {
+  const va = parseModelVersion(a?.id || a);
+  const vb = parseModelVersion(b?.id || b);
+  for (let i = 0; i < 3; i++) {
+    if (vb[i] !== va[i]) return vb[i] - va[i];
+  }
+  const ta = modelTierScore(a?.id || a);
+  const tb = modelTierScore(b?.id || b);
+  if (tb !== ta) return tb - ta;
+  return String(a?.id || a).localeCompare(String(b?.id || b));
+}
+
+function mergeCustomModels(acc, list) {
+  const customIds = Array.isArray(acc?.customModels) ? acc.customModels : [];
+  if (!customIds.length) return list;
+  const byId = new Map();
+  for (const rawId of customIds) {
+    const id = String(rawId || '').trim();
+    if (id && !byId.has(id)) byId.set(id, { id, name: id, tag: 'custom' });
+  }
+  for (const m of list) {
+    if (m?.id && !byId.has(m.id)) byId.set(m.id, m);
+  }
+  return [...byId.values()];
+}
+
 async function fetchOpenAIModels(acc) {
   const res = await nativeGetJson(`${OPENAI.base}/models`, {
     Authorization: `Bearer ${acc.accessToken}`,
@@ -978,27 +1402,18 @@ async function fetchOpenAIModels(acc) {
   if (!res.ok || !Array.isArray(res.data?.data)) {
     throw new Error(`无法拉取 OpenAI 模型列表 (${res.status || '?'}): ${apiErrorText(res)}`);
   }
-  const EXCLUDE_RE = /(?:embedding|whisper|tts|dall-e|audio|realtime|transcribe|moderation|sora|image|babbage|davinci|instruct|search)/i;
-  const CHAT_RE = /^(?:gpt-5|gpt-4|o1|o3|o4|chatgpt-)/i;
-  const rank = id => {
-    const low = id.toLowerCase();
-    if (/^gpt-5\b|^gpt-5-/.test(low) && !low.includes('mini') && !low.includes('nano')) return 0;
-    if (/^gpt-5/.test(low)) return 1;
-    if (/^gpt-4\.1(?!-mini|-nano)/.test(low)) return 2;
-    if (/^gpt-4\.1/.test(low)) return 3;
-    if (/^gpt-4o/.test(low)) return 4;
-    if (/^o[34]/.test(low)) return 5;
-    return 6;
-  };
+  const ALLOW_RE = /^(?:gpt-|o\d|chatgpt-)/i;
   const out = [];
   const seen = new Set();
   for (const m of res.data.data) {
     const id = String(m?.id || '').trim();
-    if (!id || seen.has(id) || EXCLUDE_RE.test(id) || !CHAT_RE.test(id)) continue;
+    if (!id || seen.has(id) || NON_CHAT_MODEL_RE.test(id)) continue;
+    if (!ALLOW_RE.test(id) && !id.includes('gpt')) continue;
     seen.add(id);
     out.push({ id, name: id, tag: 'OpenAI' });
   }
-  return out.sort((a, b) => rank(a.id) - rank(b.id));
+  const list = out.length ? out.sort(compareModelsByFreshness) : DIRECT_PROVIDER_SPECS.openai.fallbackModels.map(id => ({ id, name: id, tag: 'OpenAI' }));
+  return mergeCustomModels(acc, list);
 }
 
 async function fetchClaudeModels(acc) {
@@ -1014,18 +1429,11 @@ async function fetchClaudeModels(acc) {
   if (!res.ok || !Array.isArray(res.data?.data)) {
     throw new Error(`无法拉取 Claude 模型列表 (${res.status || '?'}): ${apiErrorText(res)}`);
   }
-  const rank = id => {
-    const low = id.toLowerCase();
-    if (low.includes('sonnet-4')) return 0;
-    if (low.includes('opus-4')) return 1;
-    if (low.includes('haiku-4')) return 2;
-    if (low.includes('3-7-sonnet') || low.includes('3-5-sonnet')) return 3;
-    return 4;
-  };
-  return res.data.data
-    .filter(m => m?.id)
+  const list = res.data.data
+    .filter(m => m?.id && !NON_CHAT_MODEL_RE.test(m.id))
     .map(m => ({ id: String(m.id), name: String(m.display_name || m.id), tag: 'Claude' }))
-    .sort((a, b) => rank(a.id) - rank(b.id));
+    .sort(compareModelsByFreshness);
+  return mergeCustomModels(acc, list);
 }
 
 async function fetchGeminiModels(acc) {
@@ -1042,37 +1450,114 @@ async function fetchGeminiModels(acc) {
   if (!res.ok || !Array.isArray(res.data?.data)) {
     throw new Error(`无法拉取 Gemini 模型列表 (${res.status || '?'}): ${apiErrorText(res)}`);
   }
-  const EXCLUDE_RE = /(?:embedding|imagen|veo|aqa|tts|lyria|robotics|computer-use|image-generation|live-)/i;
-  const rank = id => {
-    const low = id.toLowerCase();
-    if (/gemini-2\.5-flash(?!-lite)/.test(low)) return 0;
-    if (/gemini-2\.5-pro/.test(low)) return 1;
-    if (/gemini-3/.test(low)) return 2;
-    if (/gemini-2\.5/.test(low)) return 3;
-    if (/gemini-2\.0/.test(low)) return 4;
-    return 5;
-  };
   const out = [];
   const seen = new Set();
   for (const m of res.data.data) {
     const rawId = String(m?.id || '').replace(/^models\//i, '').trim();
-    if (!rawId || seen.has(rawId) || EXCLUDE_RE.test(rawId)) continue;
+    if (!rawId || seen.has(rawId) || NON_CHAT_MODEL_RE.test(rawId)) continue;
     if (!/^(?:gemini|gemma|learnlm)/i.test(rawId)) continue;
     seen.add(rawId);
     out.push({ id: rawId, name: String(m?.display_name || m?.name || rawId).replace(/^models\//i, ''), tag: 'Gemini' });
   }
-  return out.sort((a, b) => rank(a.id) - rank(b.id));
+  const list = out.length ? out.sort(compareModelsByFreshness) : DIRECT_PROVIDER_SPECS.gemini.fallbackModels.map(id => ({ id, name: id, tag: 'Gemini' }));
+  return mergeCustomModels(acc, list);
 }
 
-async function connectDirectKeyProvider(provider, rawKey, { label, emptyError, accountId = '' } = {}) {
+function modelsUrlForAccount(acc, spec) {
+  const base = String(acc?.baseUrl || spec?.baseUrl || '').replace(/\/+$/, '');
+  if (!base) return '';
+  if (/\/models$/i.test(base)) return base;
+  return `${base}/models`;
+}
+
+async function fetchGenericProviderModels(acc) {
+  const spec = DIRECT_PROVIDER_SPECS[acc.provider] || null;
+  const proto = acc.proto || spec?.proto || 'openai';
+  const url = modelsUrlForAccount(acc, spec);
+  if (!url) {
+    const fallback = mergeCustomModels(acc, (spec?.fallbackModels || []).map(id => ({ id, name: id, tag: spec?.name || acc.label || 'Custom' })));
+    if (fallback.length) return fallback;
+    throw new Error('请填写有效的接口地址或模型 ID。');
+  }
+  const headers = proto === 'anthropic'
+    ? {
+        'x-api-key': acc.accessToken,
+        'anthropic-version': '2023-06-01',
+        'anthropic-dangerous-direct-browser-access': 'true',
+        Accept: 'application/json'
+      }
+    : {
+        Authorization: `Bearer ${acc.accessToken}`,
+        Accept: 'application/json'
+      };
+  const labelName = spec?.name || acc.label || acc.provider;
+  const res = await nativeGetJson(url, headers, 15000);
+  if (res.status === 401 || res.status === 403) {
+    throw Object.assign(new Error(`${labelName} API Key 无效或额度不足，请核对后重试。`), { code: 'AUTH_EXPIRED' });
+  }
+  const rawList = Array.isArray(res?.data?.data)
+    ? res.data.data
+    : (Array.isArray(res?.data) ? res.data : (Array.isArray(res?.data?.models) ? res.data.models : null));
+  if (res.ok && Array.isArray(rawList) && rawList.length) {
+    const out = [];
+    const seen = new Set();
+    for (const m of rawList) {
+      const id = String(typeof m === 'string' ? m : (m?.id || m?.name || m?.slug || '')).trim();
+      if (!id || seen.has(id) || NON_CHAT_MODEL_RE.test(id)) continue;
+      seen.add(id);
+      out.push({ id, name: String(m?.display_name || m?.name || id), tag: labelName });
+    }
+    if (out.length) return mergeCustomModels(acc, out.sort(compareModelsByFreshness));
+  }
+  const fallback = mergeCustomModels(acc, (spec?.fallbackModels || []).map(id => ({ id, name: id, tag: labelName })));
+  if (fallback.length) return fallback;
+  throw new Error(`无法拉取 ${labelName} 模型列表 (${res.status || '?'}): ${apiErrorText(res)}`);
+}
+
+async function fetchLocalProviderModels(acc) {
+  const base = String(acc.baseUrl || (acc.provider === 'lmstudio' ? 'http://127.0.0.1:1234/v1' : 'http://127.0.0.1:11434/v1')).replace(/\/+$/, '');
+  const res = await nativeGetJson(`${base}/models`, { Accept: 'application/json' }, 3000).catch(() => null);
+  const rawOpenAI = Array.isArray(res?.data?.data) ? res.data.data : [];
+  if (rawOpenAI.length) {
+    const list = rawOpenAI
+      .map(m => String(m?.id || '').trim())
+      .filter(id => id && !NON_CHAT_MODEL_RE.test(id))
+      .map(id => ({ id, name: id, tag: '本地' }))
+      .sort(compareModelsByFreshness);
+    if (list.length) return mergeCustomModels(acc, list);
+  }
+  if (acc.provider === 'ollama') {
+    const rootBase = base.replace(/\/v1$/i, '');
+    const tagsRes = await nativeGetJson(`${rootBase}/api/tags`, { Accept: 'application/json' }, 3000).catch(() => null);
+    const models = Array.isArray(tagsRes?.data?.models) ? tagsRes.data.models : [];
+    const list = models
+      .map(m => String(m?.name || m?.model || '').trim())
+      .filter(id => id && !NON_CHAT_MODEL_RE.test(id))
+      .map(id => ({ id, name: id, tag: 'Ollama' }))
+      .sort(compareModelsByFreshness);
+    if (list.length) return mergeCustomModels(acc, list);
+  }
+  throw new Error(acc.provider === 'lmstudio'
+    ? '未检测到 LM Studio 本地模型，请确认已开启 Local Server 并加载模型。'
+    : '未检测到 Ollama 本地模型，请确认 Ollama 正在运行且已拉取至少 1 个对话模型。');
+}
+
+export async function connectDirectProvider(providerId, rawKey, opts = {}) {
+  if (providerId === 'ollama' || providerId === 'lmstudio') return connectLocalProvider(providerId, opts);
+  const spec = DIRECT_PROVIDER_SPECS[providerId];
+  const label = opts.label || spec?.name || providerId;
   const key = sanitizeDirectApiKey(rawKey);
-  if (!key) throw new Error(emptyError || `请粘贴有效的 ${label} API Key`);
-  const prev = accountId ? getAccount(accountId) : null;
-  const id = prev?.id || `${provider}-direct`;
+  if (!key) throw new Error(opts.emptyError || `请粘贴有效的 ${label} API Key`);
+  const prev = opts.accountId ? getAccount(opts.accountId) : null;
+  const id = prev?.id || `${providerId}-direct`;
+  const customModels = Array.isArray(opts.customModels) ? opts.customModels : prev?.customModels;
   upsert({
     id,
-    provider,
+    provider: providerId,
     label,
+    proto: opts.proto || spec?.proto || prev?.proto || 'openai',
+    baseUrl: opts.baseUrl || spec?.baseUrl || prev?.baseUrl || '',
+    ...(Array.isArray(customModels) ? { customModels } : {}),
     accessToken: key,
     connectedAt: prev?.connectedAt || Date.now(),
     status: 'checking',
@@ -1090,8 +1575,404 @@ async function connectDirectKeyProvider(provider, rawKey, { label, emptyError, a
   }
 }
 
+export async function connectCustomRelay({ name = '', baseUrl = '', apiKey = '', proto = 'openai', defaultModel = '', accountId = '' } = {}) {
+  const cleanBase = String(baseUrl || '').trim().replace(/\/+$/, '');
+  let parsed;
+  try { parsed = new URL(cleanBase); } catch { parsed = null; }
+  if (!parsed || (parsed.protocol !== 'https:' && parsed.protocol !== 'http:')) {
+    throw new Error('请输入有效的 http:// 或 https:// 接口地址。');
+  }
+  const key = sanitizeDirectApiKey(apiKey);
+  if (!key) throw new Error('请输入该中转接口的 API Key 或访问令牌。');
+  const cleanProto = proto === 'anthropic' ? 'anthropic' : 'openai';
+  const cleanName = String(name || parsed.host || '自定义中转').trim().slice(0, 48);
+  const modelList = String(defaultModel || '').split(/[\s,;]+/).map(s => s.trim()).filter(Boolean);
+  const prev = accountId ? getAccount(accountId) : null;
+  const slug = cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 16) || 'relay';
+  const id = prev?.id || `custom-${slug}-${randomToken(4)}`;
+  upsert({
+    id,
+    provider: 'custom',
+    label: cleanName,
+    proto: cleanProto,
+    baseUrl: cleanBase,
+    accessToken: key,
+    ...(modelList.length ? { customModels: modelList } : (prev?.customModels ? { customModels: prev.customModels } : {})),
+    connectedAt: prev?.connectedAt || Date.now(),
+    status: 'checking',
+    lastError: ''
+  });
+  try {
+    const verified = await refreshModels(id);
+    if (!getDefaultBinding() && verified?.models?.length) {
+      setDefaultBinding({ accountId: verified.id, model: verified.defaultModel || verified.models[0].id });
+    }
+    return verified;
+  } catch (err) {
+    if (!prev) writeAll(readAll().filter(a => a.id !== id));
+    throw err;
+  }
+}
+
+export function addCustomModelToAccount(accountId, rawModelId, { makeDefault = true } = {}) {
+  const acc = getAccount(accountId);
+  if (!acc) throw new Error('Account not found');
+  const id = String(rawModelId || '').trim();
+  if (!id || id.length > 140) throw new Error('请输入有效的模型 ID（如 gpt-6.2-astra 或 ep-...）');
+  const customModels = [...new Set([id, ...(Array.isArray(acc.customModels) ? acc.customModels : [])])];
+  const models = mergeCustomModels({ customModels }, Array.isArray(acc.models) ? acc.models : []);
+  const updated = upsert({
+    id: acc.id,
+    customModels,
+    models,
+    defaultModel: makeDefault ? id : (acc.defaultModel || id),
+    status: 'ready',
+    lastError: ''
+  });
+  if (makeDefault) setDefaultBinding({ accountId: acc.id, model: id });
+  return updated;
+}
+
+export async function scanLocalModelServers({
+  ollamaBase = 'http://127.0.0.1:11434/v1',
+  lmstudioBase = 'http://127.0.0.1:1234/v1',
+  timeoutMs = 1800
+} = {}) {
+  const found = [];
+  const probeOllama = (async () => {
+    const base = String(ollamaBase || '').replace(/\/+$/, '');
+    const root = base.replace(/\/v1$/i, '');
+    const tags = await nativeGetJson(`${root}/api/tags`, { Accept: 'application/json' }, timeoutMs).catch(() => null);
+    let models = Array.isArray(tags?.data?.models)
+      ? tags.data.models.map(m => String(m?.name || m?.model || '').trim()).filter(Boolean)
+      : [];
+    if (!models.length) {
+      const mres = await nativeGetJson(`${base}/models`, { Accept: 'application/json' }, timeoutMs).catch(() => null);
+      models = Array.isArray(mres?.data?.data) ? mres.data.data.map(m => String(m?.id || '').trim()).filter(Boolean) : [];
+    }
+    models = models.filter(id => !NON_CHAT_MODEL_RE.test(id)).sort(compareModelsByFreshness);
+    if (models.length) found.push({ provider: 'ollama', name: 'Ollama 本地模型', baseUrl: `${root}/v1`, models });
+  })();
+  const probeLm = (async () => {
+    const base = String(lmstudioBase || '').replace(/\/+$/, '');
+    const mres = await nativeGetJson(`${base}/models`, { Accept: 'application/json' }, timeoutMs).catch(() => null);
+    const models = (Array.isArray(mres?.data?.data) ? mres.data.data.map(m => String(m?.id || '').trim()).filter(Boolean) : [])
+      .filter(id => !NON_CHAT_MODEL_RE.test(id))
+      .sort(compareModelsByFreshness);
+    if (models.length) found.push({ provider: 'lmstudio', name: 'LM Studio 本地模型', baseUrl: base, models });
+  })();
+  await Promise.all([probeOllama, probeLm]);
+  return found;
+}
+
+export async function connectLocalProvider(providerId = 'ollama', { baseUrl = '', label = '' } = {}) {
+  const pid = providerId === 'lmstudio' ? 'lmstudio' : 'ollama';
+  const defBase = pid === 'lmstudio' ? 'http://127.0.0.1:1234/v1' : 'http://127.0.0.1:11434/v1';
+  const cleanBase = String(baseUrl || defBase).trim().replace(/\/+$/, '');
+  const id = `${pid}-local`;
+  upsert({
+    id,
+    provider: pid,
+    label: label || (pid === 'lmstudio' ? 'LM Studio 本地模型' : 'Ollama 本地模型'),
+    proto: 'openai',
+    baseUrl: cleanBase,
+    accessToken: pid === 'lmstudio' ? 'lm-studio' : 'ollama',
+    connectedAt: Date.now(),
+    status: 'checking',
+    lastError: ''
+  });
+  try {
+    const verified = await refreshModels(id);
+    if (!getDefaultBinding() && verified?.models?.length) {
+      setDefaultBinding({ accountId: verified.id, model: verified.defaultModel || verified.models[0].id });
+    }
+    return verified;
+  } catch (err) {
+    writeAll(readAll().filter(a => a.id !== id));
+    throw err;
+  }
+}
+
+export function detectProviderFromKey(rawKey) {
+  const k = sanitizeDirectApiKey(rawKey);
+  if (!k || k.length < 8) return null;
+  if (k.startsWith('sk-ant-')) return { provider: 'claude', confidence: 'exact' };
+  if (k.startsWith('AIza')) return { provider: 'gemini', confidence: 'exact' };
+  if (k.startsWith('sk-or-')) return { provider: 'openrouter', confidence: 'exact' };
+  if (k.startsWith('xai-')) return { provider: 'grok', confidence: 'exact' };
+  if (k.startsWith('gsk_')) return { provider: 'groq', confidence: 'exact' };
+  if (k.startsWith('hf_')) return { provider: 'huggingface', confidence: 'exact' };
+  if (k.startsWith('pplx-')) return { provider: 'perplexity', confidence: 'exact' };
+  if (k.startsWith('fw_')) return { provider: 'fireworks', confidence: 'exact' };
+  if (k.startsWith('csk-')) return { provider: 'cerebras', confidence: 'exact' };
+  if (k.startsWith('ghp_') || k.startsWith('github_pat_')) return { provider: 'github-models', confidence: 'exact' };
+  if (/^[0-9a-f]{32}\.[A-Za-z0-9]{10,}$/i.test(k)) return { provider: 'zhipu', confidence: 'high' };
+  if (k.startsWith('sk-proj-') || k.startsWith('sk-svcacct-')) return { provider: 'openai', confidence: 'high' };
+  return null;
+}
+
+const HOST_TO_PROVIDER = [
+  ['api.openai.com', 'openai'],
+  ['api.anthropic.com', 'claude'],
+  ['generativelanguage.googleapis.com', 'gemini'],
+  ['api.x.ai', 'grok'],
+  ['api.perplexity.ai', 'perplexity'],
+  ['api.mistral.ai', 'mistral'],
+  ['api.groq.com', 'groq'],
+  ['api.together.xyz', 'together'],
+  ['api.fireworks.ai', 'fireworks'],
+  ['api.cerebras.ai', 'cerebras'],
+  ['models.inference.ai.azure.com', 'github-models'],
+  ['api.deepseek.com', 'deepseek'],
+  ['dashscope.aliyuncs.com', 'qwen'],
+  ['dashscope-intl.aliyuncs.com', 'qwen'],
+  ['api.moonshot.cn', 'moonshot'],
+  ['api.moonshot.ai', 'moonshot'],
+  ['open.bigmodel.cn', 'zhipu'],
+  ['api.z.ai', 'zhipu'],
+  ['ark.cn-beijing.volces.com', 'doubao'],
+  ['api.minimax.chat', 'minimax'],
+  ['api.minimaxi.com', 'minimax'],
+  ['api.siliconflow.cn', 'siliconflow'],
+  ['api.stepfun.com', 'stepfun'],
+  ['openrouter.ai', 'openrouter'],
+  ['11434', 'ollama'],
+  ['1234', 'lmstudio']
+];
+
+function providerFromHostOrId(hint = '') {
+  const s = String(hint || '').toLowerCase();
+  if (!s) return '';
+  for (const [needle, pid] of HOST_TO_PROVIDER) {
+    if (s.includes(needle)) return pid;
+  }
+  const clean = s.replace(/[-_ ]/g, '');
+  if (clean.includes('anthropic') || clean.includes('claude')) return 'claude';
+  if (clean.includes('gemini') || clean.includes('google')) return 'gemini';
+  if (clean.includes('openai') || clean.includes('chatgpt')) return 'openai';
+  if (clean.includes('deepseek')) return 'deepseek';
+  if (clean.includes('qwen') || clean.includes('dashscope') || clean.includes('bailian')) return 'qwen';
+  if (clean.includes('moonshot') || clean.includes('kimi')) return 'moonshot';
+  if (clean.includes('zhipu') || clean.includes('glm') || clean.includes('bigmodel')) return 'zhipu';
+  if (clean.includes('doubao') || clean.includes('volcengine') || clean.includes('ark')) return 'doubao';
+  if (clean.includes('minimax')) return 'minimax';
+  if (clean.includes('siliconflow') || clean.includes('siliconcloud')) return 'siliconflow';
+  if (clean.includes('stepfun')) return 'stepfun';
+  if (clean.includes('grok') || clean.includes('xai')) return 'grok';
+  if (clean.includes('perplexity') || clean.includes('pplx')) return 'perplexity';
+  if (clean.includes('mistral')) return 'mistral';
+  if (clean.includes('groq')) return 'groq';
+  if (clean.includes('together')) return 'together';
+  if (clean.includes('fireworks')) return 'fireworks';
+  if (clean.includes('cerebras')) return 'cerebras';
+  if (clean.includes('github')) return 'github-models';
+  if (clean.includes('openrouter')) return 'openrouter';
+  if (clean.includes('huggingface')) return 'huggingface';
+  if (clean.includes('ollama')) return 'ollama';
+  if (clean.includes('lmstudio')) return 'lmstudio';
+  return '';
+}
+
+const ENV_KEY_TO_PROVIDER = {
+  OPENAI_API_KEY: 'openai',
+  ANTHROPIC_API_KEY: 'claude',
+  CLAUDE_API_KEY: 'claude',
+  GEMINI_API_KEY: 'gemini',
+  GOOGLE_API_KEY: 'gemini',
+  GOOGLE_GENERATIVE_AI_API_KEY: 'gemini',
+  DEEPSEEK_API_KEY: 'deepseek',
+  DASHSCOPE_API_KEY: 'qwen',
+  QWEN_API_KEY: 'qwen',
+  MOONSHOT_API_KEY: 'moonshot',
+  KIMI_API_KEY: 'moonshot',
+  ZHIPU_API_KEY: 'zhipu',
+  GLM_API_KEY: 'zhipu',
+  ARK_API_KEY: 'doubao',
+  DOUBAO_API_KEY: 'doubao',
+  VOLCENGINE_API_KEY: 'doubao',
+  MINIMAX_API_KEY: 'minimax',
+  SILICONFLOW_API_KEY: 'siliconflow',
+  STEPFUN_API_KEY: 'stepfun',
+  XAI_API_KEY: 'grok',
+  GROK_API_KEY: 'grok',
+  GROQ_API_KEY: 'groq',
+  MISTRAL_API_KEY: 'mistral',
+  PERPLEXITY_API_KEY: 'perplexity',
+  OPENROUTER_API_KEY: 'openrouter',
+  TOGETHER_API_KEY: 'together',
+  FIREWORKS_API_KEY: 'fireworks',
+  CEREBRAS_API_KEY: 'cerebras',
+  GITHUB_TOKEN: 'github-models'
+};
+
+export function parseBulkImportInput(rawText) {
+  const text = String(rawText || '').trim();
+  if (!text) return [];
+  const entries = [];
+  const pushEntry = e => {
+    const pid = e?.provider || '';
+    const key = sanitizeDirectApiKey(e?.apiKey || '');
+    const isLocal = pid === 'ollama' || pid === 'lmstudio';
+    if (!pid || (!key && !isLocal)) return;
+    if (!isLocal && /^(your[_-]?api[_-]?key|sk-xxx+|placeholder|\*+)$/i.test(key)) return;
+    if (entries.some(x => x.provider === pid && x.baseUrl === (e.baseUrl || '') && x.apiKey === key)) return;
+    entries.push({
+      provider: pid,
+      apiKey: key,
+      baseUrl: String(e.baseUrl || '').trim().replace(/\/+$/, ''),
+      proto: e.proto === 'anthropic' ? 'anthropic' : (DIRECT_PROVIDER_SPECS[pid]?.proto || 'openai'),
+      name: String(e.name || DIRECT_PROVIDER_SPECS[pid]?.name || providerById(pid)?.name || pid).trim(),
+      customModels: Array.isArray(e.customModels) ? e.customModels.filter(Boolean) : [],
+      source: e.source || 'auto'
+    });
+  };
+
+  if (text.startsWith('{') || text.startsWith('[')) {
+    try {
+      const json = JSON.parse(text);
+      const fromArray = arr => {
+        for (const item of arr) {
+          if (!item || typeof item !== 'object') continue;
+          const pid = providerFromHostOrId(item.id || item.provider || item.name || item.apiHost || item.baseUrl) || detectProviderFromKey(item.apiKey || item.key)?.provider || (item.apiHost || item.baseUrl ? 'custom' : '');
+          const base = item.apiHost || item.baseUrl || item.api_base || '';
+          const models = Array.isArray(item.models) ? item.models.map(m => typeof m === 'string' ? m : (m?.id || m?.name || '')).filter(Boolean) : (item.model ? [item.model] : []);
+          if (pid && (item.enabled !== false)) {
+            pushEntry({
+              provider: pid,
+              apiKey: item.apiKey || item.key || item.token || '',
+              baseUrl: base,
+              proto: item.type === 'anthropic' || item.proto === 'anthropic' ? 'anthropic' : 'openai',
+              name: item.name || '',
+              customModels: models.slice(0, 6),
+              source: 'json'
+            });
+          }
+        }
+      };
+      if (Array.isArray(json)) fromArray(json);
+      else if (json && typeof json === 'object') {
+        const cherryList = json.llm?.providers || json.providers;
+        if (Array.isArray(cherryList)) {
+          fromArray(cherryList);
+        } else if (cherryList && typeof cherryList === 'object') {
+          for (const [k, v] of Object.entries(cherryList)) {
+            if (!v || typeof v !== 'object') continue;
+            const pid = providerFromHostOrId(k) || providerFromHostOrId(v.apiHost || v.baseUrl) || 'custom';
+            pushEntry({
+              provider: pid,
+              apiKey: v.apiKey || v.key || '',
+              baseUrl: v.apiHost || v.baseUrl || '',
+              proto: v.proto === 'anthropic' || v.type === 'anthropic' ? 'anthropic' : 'openai',
+              name: v.name || k,
+              customModels: v.model ? [v.model] : [],
+              source: 'json'
+            });
+          }
+        }
+        const chatboxMap = {
+          openaiKey: ['openai', json.apiHost || ''],
+          claudeApiKey: ['claude', json.claudeApiHost || ''],
+          geminiAPIKey: ['gemini', ''],
+          deepseekApiKey: ['deepseek', ''],
+          siliconCloudKey: ['siliconflow', json.siliconCloudHost || ''],
+          ollamaHost: ['ollama', json.ollamaHost || 'http://127.0.0.1:11434/v1']
+        };
+        for (const [field, [pid, base]] of Object.entries(chatboxMap)) {
+          if (json[field]) {
+            pushEntry({ provider: pid, apiKey: pid === 'ollama' ? 'ollama' : json[field], baseUrl: pid === 'ollama' ? String(json[field]) : base, source: 'chatbox' });
+          }
+        }
+        if ((json.apiKey || json.key) && !entries.length) {
+          const base = json.baseUrl || json.apiHost || '';
+          const pid = providerFromHostOrId(json.provider || base) || detectProviderFromKey(json.apiKey || json.key)?.provider || (base ? 'custom' : '');
+          pushEntry({ provider: pid, apiKey: json.apiKey || json.key, baseUrl: base, proto: json.proto, name: json.name, customModels: json.model ? [json.model] : [], source: 'json' });
+        }
+      }
+      if (entries.length) return entries;
+    } catch {}
+  }
+
+  const lines = text.split(/\r?\n/).map(l => l.trim()).filter(l => l && !l.startsWith('#'));
+  const baseOverrides = {};
+  const pendingEnv = [];
+  for (const line of lines) {
+    const clean = line.replace(/^export\s+/i, '');
+    const eq = clean.match(/^([A-Z0-9_]+)\s*=\s*["']?([^"'\r\n]+?)["']?$/i);
+    if (eq) {
+      const varName = eq[1].toUpperCase();
+      const val = eq[2].trim();
+      if (varName.endsWith('_BASE_URL') || varName.endsWith('_API_BASE') || varName.endsWith('_HOST')) {
+        const prefix = varName.replace(/_(?:BASE_URL|API_BASE|HOST)$/, '');
+        baseOverrides[prefix] = val;
+        continue;
+      }
+      const mapped = ENV_KEY_TO_PROVIDER[varName] || providerFromHostOrId(varName.replace(/_(?:API_KEY|KEY|TOKEN)$/, '')) || detectProviderFromKey(val)?.provider;
+      if (mapped) {
+        pendingEnv.push({ varName, provider: mapped, apiKey: val });
+        continue;
+      }
+    }
+    const pair = clean.match(/^(https?:\/\/[^\s|,]+)\s*[|,\s]\s*([^\s]+)$/i) || clean.match(/^([^\s|,]+)\s*[|,]\s*(https?:\/\/[^\s|,]+)$/i);
+    if (pair) {
+      const isUrlFirst = /^https?:\/\//i.test(pair[1]);
+      const base = isUrlFirst ? pair[1] : pair[2];
+      const key = isUrlFirst ? pair[2] : pair[1];
+      const pid = providerFromHostOrId(base) || detectProviderFromKey(key)?.provider || 'custom';
+      pushEntry({ provider: pid, apiKey: key, baseUrl: base, source: 'pair' });
+      continue;
+    }
+    const detected = detectProviderFromKey(clean);
+    if (detected) {
+      pushEntry({ provider: detected.provider, apiKey: clean, source: 'prefix' });
+    }
+  }
+  for (const item of pendingEnv) {
+    const prefix = item.varName.replace(/_(?:API_KEY|KEY|TOKEN)$/, '');
+    pushEntry({ provider: item.provider, apiKey: item.apiKey, baseUrl: baseOverrides[prefix] || '', source: 'env' });
+  }
+  return entries;
+}
+
+export async function importBulkConfig(rawText) {
+  const candidates = parseBulkImportInput(rawText);
+  if (!candidates.length) {
+    throw new Error('未能识别出平台类型：请粘贴 Key、URL|Key、.env 或 Cherry Studio / Chatbox 配置 JSON，或直接从列表选择对应平台。');
+  }
+  const imported = [];
+  const failed = [];
+  for (const item of candidates) {
+    try {
+      let acc;
+      if (item.provider === 'custom') {
+        acc = await connectCustomRelay({
+          name: item.name,
+          baseUrl: item.baseUrl,
+          apiKey: item.apiKey,
+          proto: item.proto,
+          defaultModel: (item.customModels || []).join(' ')
+        });
+      } else if (item.provider === 'ollama' || item.provider === 'lmstudio') {
+        acc = await connectLocalProvider(item.provider, { baseUrl: item.baseUrl, label: item.name });
+      } else {
+        acc = await connectDirectProvider(item.provider, item.apiKey, {
+          baseUrl: item.baseUrl || undefined,
+          label: item.name,
+          customModels: item.customModels
+        });
+      }
+      if (acc) imported.push(acc);
+    } catch (err) {
+      failed.push({ provider: item.provider, name: item.name, error: String(err?.message || err) });
+    }
+  }
+  if (!imported.length && failed.length) {
+    throw new Error(failed.map(f => `${f.name}: ${f.error}`).join('；'));
+  }
+  return { imported, failed };
+}
+
 export function connectOpenAI(apiKey, opts = {}) {
-  return connectDirectKeyProvider('openai', apiKey, {
+  return connectDirectProvider('openai', apiKey, {
     label: 'ChatGPT / OpenAI',
     emptyError: '请粘贴有效的 OpenAI API Key（如 sk-...）',
     ...opts
@@ -1099,7 +1980,7 @@ export function connectOpenAI(apiKey, opts = {}) {
 }
 
 export function connectClaude(apiKey, opts = {}) {
-  return connectDirectKeyProvider('claude', apiKey, {
+  return connectDirectProvider('claude', apiKey, {
     label: 'Claude',
     emptyError: '请粘贴有效的 Anthropic API Key（如 sk-ant-...）',
     ...opts
@@ -1107,7 +1988,7 @@ export function connectClaude(apiKey, opts = {}) {
 }
 
 export function connectGemini(apiKey, opts = {}) {
-  return connectDirectKeyProvider('gemini', apiKey, {
+  return connectDirectProvider('gemini', apiKey, {
     label: 'Gemini',
     emptyError: '请粘贴有效的 Google AI Studio API Key（如 AIza...）',
     ...opts
@@ -1246,14 +2127,16 @@ export async function refreshModels(accountId) {
   try {
     let models = [];
     if (acc.provider === 'chatgpt') models = await fetchChatGPTModels(acc);
-    else if (acc.provider === 'openai') models = await fetchOpenAIModels(acc);
-    else if (acc.provider === 'claude') models = await fetchClaudeModels(acc);
-    else if (acc.provider === 'gemini') models = await fetchGeminiModels(acc);
+    else if (acc.provider === 'openai' && !acc.baseUrl?.includes('localhost') && (!acc.baseUrl || acc.baseUrl === OPENAI.base)) models = await fetchOpenAIModels(acc);
+    else if (acc.provider === 'claude' && (!acc.baseUrl || acc.baseUrl === CLAUDE.base)) models = await fetchClaudeModels(acc);
+    else if (acc.provider === 'gemini' && (!acc.baseUrl || acc.baseUrl === GEMINI.base)) models = await fetchGeminiModels(acc);
     else if (acc.provider === 'nanogpt') models = await fetchNanoGPTModels(acc);
     else if (acc.provider === 'huggingface') models = await fetchHuggingFaceModels(acc);
     else if (acc.provider === 'poe') models = await fetchPoeModels(acc);
     else if (acc.provider === 'openrouter') models = await fetchOpenRouterModels(acc);
     else if (acc.provider === 'desktop') models = await fetchDesktopModels(acc);
+    else if (acc.provider === 'ollama' || acc.provider === 'lmstudio') models = await fetchLocalProviderModels(acc);
+    else models = await fetchGenericProviderModels(acc);
     if (!models.length) throw new Error('This account reports no usable models.');
     const cur = getAccount(accountId);
     const defaultModel = models.some(m => m.id === cur.defaultModel) ? cur.defaultModel : models[0].id;

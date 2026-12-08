@@ -15,7 +15,10 @@
 - **跨应用控屏帮办，敏感操作先刹车**：通过安卓无障碍能力读取界面并代点代填（微信、小红书、12306、日历等）；遇到**付款、提交订单、删除内容、系统权限或使用限额弹窗**会自动停下来等你亲自确认。
 - **自己给自己接力，做完自动收手**：聊天窗支持自主连续推进多步任务，屏幕出现成功提示或完成目标后自动停止，不再陷入死循环；点顶部停止条或你亲自打字时会立刻交还控制权。
 - **外部 Bot 一键导入**：支持直接导入 `.zip` / `.json` / `.md` Bot 包（带各自记忆和技能），电脑桌面端也支持扫码 / 6 位配对码桥接本地订阅。
-- **多模型直连**：兼容 ChatGPT、Claude、Gemini、DeepSeek（含 R1）、Grok、Kimi、通义千问、OpenRouter 与 Ollama 本地模型。
+- **免 Key 优先 · 全平台 AI 万能接入（面向未来版本）**：
+  - **免填 API Key**：内置 OpenRouter 一键授权、ChatGPT Plus/Pro（移动端/电脑）、NanoGPT、Hugging Face PRO、本机 Ollama / LM Studio 自动扫描，以及电脑端免 Key 共享（ChatGPT / Claude / Gemini / Copilot / Qwen 订阅）；
+  - **全自动拉取最新与未来版本**：彻底取消写死的旧版本上限，实时拉取并把最新一代模型排在最前（GPT-6.2 Astra/Sol、Claude 5.5/Fable 5.2、Gemini 4、Grok 4.7、DeepSeek V4、Qwen 4、Kimi K3.1、GLM-5.3、豆包 Seed 2.1、MiniMax M4 及未来所有新版本），并支持手动补充任意新模型 ID；
+  - **超越传统客户端的万能迁移**：覆盖全球与国内 25+ 主流平台，支持直接粘贴任意 Key、整段 `.env`、`URL|Key`，或 Cherry Studio / Chatbox 导出 JSON 一键批量导入，并兼容 New-API / One-API 双协议自定义中转。
 
 ---
 
