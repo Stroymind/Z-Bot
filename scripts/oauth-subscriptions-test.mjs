@@ -25,6 +25,9 @@ globalThis.history = { replaceState() {} };
 
 let lastAuthUrl = '';
 let lastChallenge = '';
+let lastAuthConnector = '';
+let lastAuthPrefixes = '';
+let cancelDirectAuth = false;
 const calls = [];
 let failNanoDcr = false;
 
@@ -35,8 +38,26 @@ function sha256B64url(s) {
 globalThis.window = {
   dispatchEvent() {},
   ZoneNativeHaptic: {
-    openInAppAuth(connectorId, authUrl) {
+    openInAppAuth(connectorId, authUrl, title, prefixesJson) {
+      lastAuthConnector = connectorId;
       lastAuthUrl = authUrl;
+      lastAuthPrefixes = prefixesJson || '[]';
+      if (connectorId.startsWith('ai-direct:')) {
+        const pid = connectorId.slice('ai-direct:'.length);
+        const tokenByPid = {
+          claude: 'sk-ant-live-test',
+          gemini: 'AIzaLiveTestKey',
+          deepseek: 'sk-ds-test-01'
+        };
+        setTimeout(() => {
+          if (cancelDirectAuth) {
+            window.__onZoneAuthResult?.({ ok: false, cancelled: true });
+          } else {
+            window.__onZoneAuthResult?.({ ok: true, connectorId, token: tokenByPid[pid] || '' });
+          }
+        }, 5);
+        return;
+      }
       const u = new URL(authUrl);
       lastChallenge = u.searchParams.get('code_challenge') || '';
       const state = u.searchParams.get('state') || '';
@@ -402,6 +423,28 @@ assert.equal(locals.length, 2, 'Zero-key auto-scan detects both Ollama and LM St
 const olAcc = await accounts.connectLocalProvider('ollama');
 assert.equal(olAcc.status, 'ready');
 assert.equal(olAcc.models[0].id, 'qwen4-35b-a3b');
+
+// 4f. Mobile-style zero-key in-app auth capture & token matcher
+assert.equal(accounts.matchesProviderToken('claude', 'sk-ant-api03-valid12345'), true);
+assert.equal(accounts.matchesProviderToken('gemini', 'AIzaSyValidKey12345'), true);
+assert.equal(accounts.matchesProviderToken('zhipu', 'abcdef0123456789abcdef0123456789.secretpart12'), true);
+assert.equal(accounts.matchesProviderToken('doubao', '12345678-1234-1234-1234-1234567890ab'), true);
+assert.equal(accounts.matchesProviderToken('openai', 'sk-your-api-key-here'), false, 'Rejects placeholder keys');
+assert.equal(accounts.isInAppAuthAvailable(), true);
+
+const clInApp = await accounts.connectProviderViaInAppAuth('claude');
+assert.equal(lastAuthConnector, 'ai-direct:claude');
+assert.equal(lastAuthUrl, 'https://console.anthropic.com/settings/keys');
+assert.equal(JSON.parse(lastAuthPrefixes)[0], 'sk-ant-');
+assert.equal(clInApp.models[0].id, 'claude-opus-5-5');
+
+const gmInApp = await accounts.connectProviderViaInAppAuth('gemini');
+assert.equal(lastAuthConnector, 'ai-direct:gemini');
+assert.equal(gmInApp.models[0].id, 'gemini-5-pro');
+
+cancelDirectAuth = true;
+await assert.rejects(() => accounts.connectProviderViaInAppAuth('deepseek'), err => err.code === 'CANCELLED');
+cancelDirectAuth = false;
 
 // 5. Live ai-bridge.mjs desktop check: 4 providers including copilot + /auth/callback SPA serving
 const realFetch = (await import('node:http')).default;

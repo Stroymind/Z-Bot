@@ -69,6 +69,7 @@ export const DIRECT_PROVIDER_SPECS = {
     proto: 'openai',
     baseUrl: 'https://api.openai.com/v1',
     consoleUrl: 'https://platform.openai.com/api-keys',
+    tokenPrefixes: ['sk-proj-', 'sk-svcacct-', 'sk-'],
     placeholder: 'sk-proj-...',
     shortSubEn: 'OpenAI direct · GPT-6.2 & latest',
     shortSubZh: 'OpenAI 官方直连 · 自动同步 GPT-6.2 及最新',
@@ -88,6 +89,7 @@ export const DIRECT_PROVIDER_SPECS = {
     proto: 'anthropic',
     baseUrl: 'https://api.anthropic.com/v1',
     consoleUrl: 'https://console.anthropic.com/settings/keys',
+    tokenPrefixes: ['sk-ant-'],
     placeholder: 'sk-ant-api03-...',
     shortSubEn: 'Anthropic direct · Claude 5 / Fable',
     shortSubZh: 'Anthropic 官方直连 · Claude 5 / Fable 实时版',
@@ -107,6 +109,7 @@ export const DIRECT_PROVIDER_SPECS = {
     proto: 'openai',
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
     consoleUrl: 'https://aistudio.google.com/apikey',
+    tokenPrefixes: ['AIza'],
     placeholder: 'AIzaSy...',
     shortSubEn: 'Google AI Studio · Gemini 4 / 3.8',
     shortSubZh: 'Google 官方直连 · Gemini 4 / 3.8（含免费额度）',
@@ -126,6 +129,7 @@ export const DIRECT_PROVIDER_SPECS = {
     proto: 'openai',
     baseUrl: 'https://api.x.ai/v1',
     consoleUrl: 'https://console.x.ai/',
+    tokenPrefixes: ['xai-'],
     placeholder: 'xai-...',
     shortSubEn: 'xAI direct · Grok 4.7 / 4.20',
     shortSubZh: 'xAI 官方直连 · Grok 4.7 最新版',
@@ -145,6 +149,7 @@ export const DIRECT_PROVIDER_SPECS = {
     proto: 'openai',
     baseUrl: 'https://api.perplexity.ai',
     consoleUrl: 'https://www.perplexity.ai/settings/api',
+    tokenPrefixes: ['pplx-'],
     placeholder: 'pplx-...',
     shortSubEn: 'Live web search · Sonar Pro',
     shortSubZh: '自带实时联网搜索 · Sonar Pro',
@@ -164,6 +169,7 @@ export const DIRECT_PROVIDER_SPECS = {
     proto: 'openai',
     baseUrl: 'https://api.mistral.ai/v1',
     consoleUrl: 'https://console.mistral.ai/api-keys/',
+    tokenPrefixes: ['re:^[A-Za-z0-9]{32}$'],
     placeholder: '...',
     shortSubEn: 'Mistral Large / Codestral / Magistral',
     shortSubZh: '欧洲旗舰 · Mistral Large / Codestral',
@@ -183,6 +189,7 @@ export const DIRECT_PROVIDER_SPECS = {
     proto: 'openai',
     baseUrl: 'https://api.groq.com/openai/v1',
     consoleUrl: 'https://console.groq.com/keys',
+    tokenPrefixes: ['gsk_'],
     placeholder: 'gsk_...',
     shortSubEn: 'Ultra-fast LPU inference (free tier)',
     shortSubZh: '极速 LPU 推理 · 含免费额度',
@@ -202,6 +209,7 @@ export const DIRECT_PROVIDER_SPECS = {
     proto: 'openai',
     baseUrl: 'https://api.together.xyz/v1',
     consoleUrl: 'https://api.together.xyz/settings/api-keys',
+    tokenPrefixes: ['tgp_v1_', 're:^[0-9a-f]{64}$'],
     placeholder: '...',
     shortSubEn: 'Fast open-weight & frontier cluster',
     shortSubZh: '全球开源旗舰推理集群',
@@ -221,6 +229,7 @@ export const DIRECT_PROVIDER_SPECS = {
     proto: 'openai',
     baseUrl: 'https://api.fireworks.ai/inference/v1',
     consoleUrl: 'https://fireworks.ai/account/api-keys',
+    tokenPrefixes: ['fw_'],
     placeholder: 'fw_...',
     shortSubEn: 'High-speed serverless open models',
     shortSubZh: '高吞吐低延迟开源模型平台',
@@ -240,6 +249,7 @@ export const DIRECT_PROVIDER_SPECS = {
     proto: 'openai',
     baseUrl: 'https://api.cerebras.ai/v1',
     consoleUrl: 'https://cloud.cerebras.ai/',
+    tokenPrefixes: ['csk-'],
     placeholder: 'csk-...',
     shortSubEn: '2,000+ tok/s wafer-scale inference',
     shortSubZh: '晶圆级超高速推理 · 免费额度',
@@ -259,6 +269,7 @@ export const DIRECT_PROVIDER_SPECS = {
     proto: 'openai',
     baseUrl: 'https://models.inference.ai.azure.com',
     consoleUrl: 'https://github.com/settings/tokens',
+    tokenPrefixes: ['github_pat_', 'ghp_', 'gho_'],
     placeholder: 'github_pat_... 或 ghp_...',
     shortSubEn: 'Free quota with any GitHub token',
     shortSubZh: 'GitHub 账号即可白嫖主流旗舰',
@@ -278,6 +289,7 @@ export const DIRECT_PROVIDER_SPECS = {
     proto: 'openai',
     baseUrl: 'https://api.deepseek.com/v1',
     consoleUrl: 'https://platform.deepseek.com/api_keys',
+    tokenPrefixes: ['sk-'],
     placeholder: 'sk-...',
     shortSubEn: 'DeepSeek V4 Pro / Flash · Native direct',
     shortSubZh: '深度求索直连 · V4 Pro / Flash 实时版',
@@ -297,6 +309,7 @@ export const DIRECT_PROVIDER_SPECS = {
     proto: 'openai',
     baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
     consoleUrl: 'https://bailian.console.aliyun.com/?apiKey=1',
+    tokenPrefixes: ['sk-'],
     placeholder: 'sk-...',
     shortSubEn: 'Alibaba Bailian · Qwen4 Max / Flash',
     shortSubZh: '阿里云百炼 · 通义千问 Qwen4 最新系',
@@ -316,6 +329,7 @@ export const DIRECT_PROVIDER_SPECS = {
     proto: 'openai',
     baseUrl: 'https://api.moonshot.cn/v1',
     consoleUrl: 'https://platform.moonshot.cn/console/api-keys',
+    tokenPrefixes: ['sk-'],
     placeholder: 'sk-...',
     shortSubEn: 'Moonshot AI · Kimi K3.1 Pro (1M context)',
     shortSubZh: '月之暗面直连 · Kimi K3.1 Pro 超长文本',
@@ -335,6 +349,7 @@ export const DIRECT_PROVIDER_SPECS = {
     proto: 'openai',
     baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
     consoleUrl: 'https://open.bigmodel.cn/usercenter/apikeys',
+    tokenPrefixes: ['re:^[0-9a-f]{32}\\.[A-Za-z0-9]{10,}$'],
     placeholder: 'xxxx.yyyy...',
     shortSubEn: 'Zhipu AI · GLM-5.3 / Flash (free tier)',
     shortSubZh: '智谱开放平台 · GLM-5.3 / Flash 免费版',
@@ -354,6 +369,7 @@ export const DIRECT_PROVIDER_SPECS = {
     proto: 'openai',
     baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
     consoleUrl: 'https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey',
+    tokenPrefixes: ['re:^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$', 'ark-'],
     placeholder: 'Volcengine Ark Key...',
     shortSubEn: 'ByteDance Ark · Doubao Seed 2.1',
     shortSubZh: '字节火山方舟 · Doubao Seed 2.1',
@@ -373,6 +389,7 @@ export const DIRECT_PROVIDER_SPECS = {
     proto: 'openai',
     baseUrl: 'https://api.minimax.chat/v1',
     consoleUrl: 'https://platform.minimaxi.com/user-center/basic-information/interface-key',
+    tokenPrefixes: ['eyJ', 'sk-'],
     placeholder: 'eyJ... 或 sk-...',
     shortSubEn: 'MiniMax M4 / M3.1-Flash (1M context)',
     shortSubZh: 'MiniMax 官方直连 · M4 / M3.1',
@@ -392,6 +409,7 @@ export const DIRECT_PROVIDER_SPECS = {
     proto: 'openai',
     baseUrl: 'https://api.siliconflow.cn/v1',
     consoleUrl: 'https://cloud.siliconflow.cn/account/ak',
+    tokenPrefixes: ['sk-'],
     placeholder: 'sk-...',
     shortSubEn: 'One Key for DeepSeek / Qwen / GLM',
     shortSubZh: '国内高速聚合 · DeepSeek / Qwen / GLM 一站通',
@@ -411,6 +429,7 @@ export const DIRECT_PROVIDER_SPECS = {
     proto: 'openai',
     baseUrl: 'https://api.stepfun.com/v1',
     consoleUrl: 'https://platform.stepfun.com/interface-key',
+    tokenPrefixes: ['re:^[A-Za-z0-9_-]{32,128}$'],
     placeholder: '...',
     shortSubEn: 'Step-2 / Step-3 multimodal reasoning',
     shortSubZh: '阶跃星辰直连 · Step 系列多模态推理',
@@ -1969,6 +1988,59 @@ export async function importBulkConfig(rawText) {
     throw new Error(failed.map(f => `${f.name}: ${f.error}`).join('；'));
   }
   return { imported, failed };
+}
+
+export function matchesProviderToken(providerId, raw) {
+  const tok = sanitizeDirectApiKey(raw);
+  if (!tok || tok.length < 16 || tok.length > 260) return false;
+  if (/^(?:your[_-]?|sk-your|sk-xxx|example|placeholder|\*+)/i.test(tok) || /xxx{3,}/i.test(tok)) return false;
+  const spec = DIRECT_PROVIDER_SPECS[providerId];
+  const rules = Array.isArray(spec?.tokenPrefixes) ? spec.tokenPrefixes : [];
+  for (const r of rules) {
+    if (r.startsWith('re:')) {
+      try {
+        if (new RegExp(r.slice(3), 'i').test(tok)) return true;
+      } catch {}
+    } else if (tok.startsWith(r)) {
+      if (r === 'sk-' && tok.length < 20) continue;
+      return true;
+    }
+  }
+  const detected = detectProviderFromKey(tok);
+  return !!(detected && detected.provider === providerId);
+}
+
+export function isInAppAuthAvailable() {
+  return !!(typeof window !== 'undefined' && typeof window.ZoneNativeHaptic?.openInAppAuth === 'function');
+}
+
+export function connectProviderViaInAppAuth(providerId, { accountId = '' } = {}) {
+  const spec = DIRECT_PROVIDER_SPECS[providerId];
+  if (!spec?.consoleUrl || !isInAppAuthAvailable()) {
+    return Promise.reject(Object.assign(new Error('当前环境不支持应用内授权抓取'), { code: 'UNAVAILABLE' }));
+  }
+  return new Promise((resolve, reject) => {
+    window.__onZoneAuthResult = async res => {
+      window.__onZoneAuthResult = null;
+      if (res?.ok && res.token) {
+        try {
+          resolve(await connectDirectProvider(providerId, String(res.token).trim(), { accountId }));
+        } catch (err) {
+          reject(err);
+        }
+      } else if (res?.error) {
+        reject(new Error(String(res.error)));
+      } else {
+        reject(Object.assign(new Error('授权已取消'), { code: 'CANCELLED' }));
+      }
+    };
+    window.ZoneNativeHaptic.openInAppAuth(
+      `ai-direct:${providerId}`,
+      spec.consoleUrl,
+      `连接 ${spec.name}`,
+      JSON.stringify(Array.isArray(spec.tokenPrefixes) ? spec.tokenPrefixes : [])
+    );
+  });
 }
 
 export function connectOpenAI(apiKey, opts = {}) {

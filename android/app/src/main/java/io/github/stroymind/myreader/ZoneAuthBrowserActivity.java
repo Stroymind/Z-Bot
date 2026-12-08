@@ -29,6 +29,7 @@ import org.json.JSONArray;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Pattern;
 
 public class ZoneAuthBrowserActivity extends Activity {
     public static final String EXTRA_CONNECTOR_ID = "connector_id";
@@ -295,10 +296,22 @@ public class ZoneAuthBrowserActivity extends Activity {
     private void tryAcceptToken(String raw, String source) {
         if (finishedWithResult || raw == null) return;
         String tok = raw.trim();
-        if (tok.length() < 16 || tok.length() > 240 || tok.contains("\n") || tok.contains(" ")) return;
+        if (tok.length() < 16 || tok.length() > 260 || tok.contains("\n") || tok.contains(" ")) return;
+        String low = tok.toLowerCase();
+        if (low.contains("your_api_key") || low.contains("your-api-key") || low.contains("sk-xxx") || low.contains("example")) return;
         if (prefixes.isEmpty()) return;
         for (String p : prefixes) {
-            if (tok.startsWith(p)) {
+            if (p.startsWith("re:")) {
+                boolean isStrictStructured = p.contains("\\.") || p.contains("-");
+                if (!"clipboard".equals(source) && !isStrictStructured) continue;
+                try {
+                    if (Pattern.compile(p.substring(3), Pattern.CASE_INSENSITIVE).matcher(tok).matches()) {
+                        completeWithResult(tok, "");
+                        return;
+                    }
+                } catch (Exception ignored) {}
+            } else if (tok.startsWith(p)) {
+                if ("sk-".equals(p) && tok.length() < 20) continue;
                 completeWithResult(tok, "");
                 return;
             }
@@ -307,15 +320,19 @@ public class ZoneAuthBrowserActivity extends Activity {
 
     private void installDomTokenObserver(WebView view) {
         if (prefixes.isEmpty()) return;
-        JSONArray arr = new JSONArray(prefixes);
+        JSONArray litArr = new JSONArray();
+        for (String p : prefixes) {
+            if (!p.startsWith("re:")) litArr.put(p);
+        }
+        if (litArr.length() == 0) return;
         String js = "(function(){try{"
-            + "var prefs=" + arr.toString() + ";"
+            + "var prefs=" + litArr.toString() + ";"
             + "function scan(){try{"
-            + "  var nodes=document.querySelectorAll('#new-oauth-token,code,pre,input[readonly],input[type=\"text\"],[data-clipboard-text]');"
+            + "  var nodes=document.querySelectorAll('#new-oauth-token,code,pre,input[readonly],textarea[readonly],[role=\"dialog\"] input,input[type=\"text\"],[data-clipboard-text]');"
             + "  for(var i=0;i<nodes.length;i++){"
             + "    var el=nodes[i];var v=(el.dataset&&el.dataset.clipboardText)||el.value||el.textContent||'';"
             + "    v=String(v).trim();"
-            + "    if(v.length>=16&&v.length<=240&&prefs.some(function(p){return v.indexOf(p)===0;})){"
+            + "    if(v.length>=16&&v.length<=260&&prefs.some(function(p){return v.indexOf(p)===0&&(p!=='sk-'||v.length>=20);})){ "
             + "      ZoneInAppAuth.onDetectedToken(v);return true;"
             + "    }"
             + "  }"

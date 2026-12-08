@@ -1,9 +1,10 @@
 import {
   DIRECT_PROVIDER_SPECS, accountLabel, addCustomModelToAccount, allModelOptions, canConnect, connectChatGPT,
   connectCompanionServer, connectCustomRelay, connectDesktop, connectDirectProvider, connectHuggingFace,
-  connectLocalProvider, connectNanoGPT, connectOpenRouter, connectPoe, getDefaultBinding, importBulkConfig,
-  listAccounts, parseBulkImportInput, providerById, refreshModels, removeAccount, scanLocalModelServers,
-  setDefaultBinding
+  connectLocalProvider, connectNanoGPT, connectOpenRouter, connectPoe, connectProviderViaInAppAuth,
+  detectProviderFromKey, getDefaultBinding, importBulkConfig, isInAppAuthAvailable, listAccounts,
+  matchesProviderToken, parseBulkImportInput, providerById, refreshModels, removeAccount,
+  scanLocalModelServers, setDefaultBinding
 } from './accounts.js';
 import { getLang, t } from './i18n.js';
 import { getCloudApi, listCompanionServers } from './sync.js';
@@ -333,13 +334,15 @@ export function renderAccountPanel(container, { onChange, onError, onEnterConnec
             </span>
             <span class="zg-acts">
               ${ok ? CHECK : `<button type="button" class="zg-mini" data-reconnect="${esc(acc.id)}">${esc(t('acct.reconnect'))}</button>`}
-              <button type="button" class="zg-mini ghost" data-add-model="${esc(acc.id)}" title="${esc(isEn ? 'Add custom or preview model ID' : '手动添加新版本 / 自定义模型 ID')}">+ 模型</button>
               <button type="button" class="zg-mini ghost" data-refresh="${esc(acc.id)}" aria-label="${esc(t('acct.refresh'))}">↻</button>
               <button type="button" class="zg-mini ghost" data-remove="${esc(acc.id)}">${esc(t('acct.remove'))}</button>
             </span>
-            ${ok ? `<label class="zg-def">${esc(t('acct.defaultModel'))}
-              <select data-def-acct="${esc(acc.id)}">${(acc.models || []).slice(0, 300).map(m => `<option value="${esc(m.id)}" ${def?.accountId === acc.id && def.model === m.id ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select>
-            </label>` : ''}
+            ${ok ? `<div class="zg-def-row">
+              <label class="zg-def">${esc(t('acct.defaultModel'))}
+                <select data-def-acct="${esc(acc.id)}">${(acc.models || []).slice(0, 300).map(m => `<option value="${esc(m.id)}" ${def?.accountId === acc.id && def.model === m.id ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select>
+              </label>
+              <button type="button" class="zg-mini ghost" data-add-model="${esc(acc.id)}" title="${esc(isEn ? 'Add custom or preview model ID' : '手动添加新版本 / 自定义模型 ID')}">+ 模型</button>
+            </div>` : ''}
           </div>`;
       }).join('');
 
@@ -657,65 +660,195 @@ function openDirectKeySheet(providerId, { accountId = '' } = {}) {
   const isEn = getLang() === 'en';
   const spec = DIRECT_PROVIDER_SPECS[providerId] || DIRECT_PROVIDER_SPECS.gemini;
   const label = spec.name;
-  const consoleUrl = spec.consoleUrl;
-  const placeholder = spec.placeholder || 'sk-...';
-  const subTxt = isEn ? spec.subEn : spec.subZh;
-  const consoleLbl = isEn ? spec.consoleLblEn : spec.consoleLblZh;
-  const zeroKeyHint = isEn
-    ? 'Prefer zero API keys? Use OpenRouter 1-Tap OAuth or PC pairing ›'
-    : '不想填 Key？改用 OpenRouter 一键免 Key 授权 ›';
+  const inApp = isInAppAuthAvailable();
+  const hasConsole = !!spec.consoleUrl;
+  let manualOpen = !hasConsole;
+  let awaitingAuth = false;
+  let busy = false;
+  let errMsg = '';
+  let returnHandler = null;
+
+  const stopListeners = () => {
+    if (returnHandler) {
+      window.removeEventListener('focus', returnHandler);
+      document.removeEventListener('visibilitychange', returnHandler);
+      returnHandler = null;
+    }
+  };
 
   return new Promise((resolve, reject) => {
     const mask = document.createElement('div');
     mask.className = 'zg-sheet-mask zg-top';
-    mask.innerHTML = `
-      <div class="zg-sheet zg-pair" role="dialog" aria-modal="true" aria-label="${esc(label)}">
-        <div class="zg-sheet-head">
-          <h3>${esc(isEn ? `Import ${label}` : `导入 ${label}`)}</h3>
-          <button type="button" class="zg-close" data-x aria-label="${esc(t('settings.close'))}"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
-        </div>
-        <p class="zg-sub">${esc(subTxt)}</p>
-        <input class="zg-key-inp" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${esc(placeholder)}">
-        ${consoleUrl ? `<a class="zg-console-link" href="${esc(consoleUrl)}" target="_blank" rel="noopener noreferrer">${esc(consoleLbl)}</a>` : ''}
-        <p class="zg-err hidden"></p>
-        <div class="zg-row">
-          <button type="button" class="zg-primary" data-ok>${esc(isEn ? 'Verify & Pull Latest Models' : '验证并拉取最新模型')}</button>
-        </div>
-        <button type="button" class="zg-link-quiet" data-to-openrouter>${esc(zeroKeyHint)}</button>
-      </div>`;
     document.body.appendChild(mask);
-    const inp = mask.querySelector('.zg-key-inp');
-    const err = mask.querySelector('.zg-err');
-    const okBtn = mask.querySelector('[data-ok]');
-    const dismiss = () => { mask.remove(); reject(Object.assign(new Error('dismissed'), { code: 'DISMISSED' })); };
-    mask.querySelector('[data-x]').onclick = dismiss;
-    mask.addEventListener('click', e => { if (e.target === mask) dismiss(); });
-    mask.querySelector('[data-to-openrouter]').onclick = async () => {
+
+    const dismiss = () => {
+      stopListeners();
       mask.remove();
-      try {
-        resolve(await connectOpenRouter());
-      } catch (e) {
-        reject(e);
-      }
+      reject(Object.assign(new Error('dismissed'), { code: 'DISMISSED' }));
     };
-    const submit = async () => {
-      okBtn.disabled = true;
-      okBtn.textContent = isEn ? 'Verifying…' : '正在验证…';
-      err.classList.add('hidden');
+    mask.addEventListener('click', e => { if (e.target === mask) dismiss(); });
+
+    const verifyTokenAndClose = async rawToken => {
+      busy = true;
+      errMsg = '';
+      drawSheet();
       try {
-        const acc = await connectDirectProvider(providerId, inp.value, { accountId });
+        const acc = await connectDirectProvider(providerId, rawToken, { accountId });
+        stopListeners();
         mask.remove();
         resolve(acc);
       } catch (e) {
-        okBtn.disabled = false;
-        okBtn.textContent = isEn ? 'Verify & Pull Latest Models' : '验证并拉取最新模型';
-        err.textContent = String(e?.message || e);
-        err.classList.remove('hidden');
+        busy = false;
+        manualOpen = true;
+        errMsg = String(e?.message || e);
+        drawSheet();
       }
     };
-    okBtn.onclick = submit;
-    inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); submit(); } });
-    setTimeout(() => inp.focus(), 50);
+
+    const tryClipboardAutoConnect = async (quiet = true) => {
+      try {
+        const clip = (await navigator.clipboard?.readText?.())?.trim() || '';
+        const matched = clip && (matchesProviderToken(providerId, clip) || detectProviderFromKey(clip)?.provider === providerId);
+        if (matched) {
+          await verifyTokenAndClose(clip);
+          return true;
+        }
+        if (!quiet) {
+          errMsg = isEn
+            ? `No ${label} credential found in clipboard yet. Copy it on the official page or paste manually below.`
+            : `剪贴板里暂未识别到 ${label} 授权凭证；请在官方页点复制，或展开下方手动粘贴。`;
+          drawSheet();
+        }
+      } catch {
+        if (!quiet) {
+          manualOpen = true;
+          errMsg = isEn
+            ? 'Browser blocked automatic clipboard read. Paste the copied credential below.'
+            : '浏览器未授予剪贴板读取权限，请直接粘贴到下方输入框。';
+          drawSheet();
+        }
+      }
+      return false;
+    };
+
+    const subText = inApp
+      ? (isEn
+          ? `Sign in inside ${label}'s official page — Z-Bot automatically captures the credential so you never type keys manually.`
+          : `点击下方将在应用内打开 ${label} 官方页，登录后自动识别并连接，全程无需手动填 Key。`)
+      : (isEn
+          ? `Open ${label}'s official page, sign in and copy the credential, then switch back to auto-connect.`
+          : `点下方前往 ${label} 官方页，登录复制凭证后切回 Z-Bot 自动识别连接，不用手动输入。`);
+
+    const zeroKeyHint = isEn
+      ? 'Prefer zero setup? Use OpenRouter 1-Tap OAuth ›'
+      : '不想开厂商控制台？改用 OpenRouter 一键免 Key 授权 ›';
+
+    const drawSheet = () => {
+      mask.innerHTML = `
+        <div class="zg-sheet zg-pair" role="dialog" aria-modal="true" aria-label="${esc(label)}">
+          <div class="zg-sheet-head">
+            <h3>${esc(isEn ? `Connect ${label}` : `授权连接 ${label}`)}</h3>
+            <button type="button" class="zg-close" data-x aria-label="${esc(t('settings.close'))}"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
+          </div>
+          <div class="zg-auth-hero">
+            <span class="zg-ico" style="background:${esc(spec.bg || '#14171F')};color:${esc(spec.fg || '#fff')}">${spec.svg || ''}</span>
+            <p class="zg-sub" style="margin:0;text-align:left">${esc(subText)}</p>
+          </div>
+          ${awaitingAuth ? `
+            <div class="zg-auth-status">
+              ${esc(isEn
+                ? `Opened ${label} official page. After copying your credential, switch back or tap below to connect.`
+                : `已打开 ${label} 官方页；复制凭证后切回 Z-Bot 将自动识别，也可点下方立即读取。`)}
+            </div>
+            <button type="button" class="zg-primary" data-clip-connect ${busy ? 'disabled' : ''}>
+              ${esc(busy ? (isEn ? 'Verifying…' : '正在识别并验证…') : (isEn ? 'Auto-Capture & Connect Now' : '从剪贴板自动识别并连接'))}
+            </button>
+          ` : ''}
+          ${hasConsole ? `
+            <button type="button" class="${awaitingAuth ? 'zg-ghost' : 'zg-primary'}" data-auth-go ${busy ? 'disabled' : ''}>
+              ${esc(busy && !awaitingAuth
+                ? (isEn ? 'Authorizing…' : '正在拉起官方授权…')
+                : (awaitingAuth
+                    ? (isEn ? `Reopen ${label} Page ↗` : `重新打开 ${label} 官方页 ↗`)
+                    : (isEn ? `One-Tap Authorize ${label}` : `前往 ${label} 一键授权`)))}
+            </button>
+          ` : ''}
+          ${manualOpen ? `
+            <div class="zg-form-stack" style="margin-top:12px">
+              <input class="zg-key-inp" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${esc(spec.placeholder || 'sk-...')}">
+              <button type="button" class="zg-ghost" style="background:var(--app-fill);color:var(--app-fg);font-weight:600" data-ok ${busy ? 'disabled' : ''}>${esc(busy ? (isEn ? 'Verifying…' : '正在验证…') : (isEn ? 'Verify pasted credential' : '验证并连接'))}</button>
+            </div>
+          ` : `
+            <button type="button" class="zg-manual-toggle" data-toggle-manual>${esc(isEn ? 'Already copied a credential? Paste it manually ▾' : '已有授权凭证？手动粘贴连接 ▾')}</button>
+          `}
+          <p class="zg-err${errMsg ? '' : ' hidden'}">${esc(errMsg)}</p>
+          <button type="button" class="zg-link-quiet" data-to-openrouter>${esc(zeroKeyHint)}</button>
+        </div>`;
+
+      mask.querySelector('[data-x]').onclick = dismiss;
+      mask.querySelector('[data-to-openrouter]').onclick = async () => {
+        stopListeners();
+        mask.remove();
+        try { resolve(await connectOpenRouter()); } catch (e) { reject(e); }
+      };
+
+      mask.querySelector('[data-auth-go]')?.addEventListener('click', async () => {
+        if (busy) return;
+        errMsg = '';
+        if (inApp) {
+          busy = true;
+          drawSheet();
+          try {
+            const acc = await connectProviderViaInAppAuth(providerId, { accountId });
+            stopListeners();
+            mask.remove();
+            resolve(acc);
+          } catch (e) {
+            busy = false;
+            if (e?.code !== 'CANCELLED') {
+              errMsg = String(e?.message || e);
+            }
+            drawSheet();
+          }
+          return;
+        }
+        awaitingAuth = true;
+        try { window.open(spec.consoleUrl, '_blank', 'noopener'); } catch {}
+        stopListeners();
+        returnHandler = () => {
+          if (!document.hidden && awaitingAuth && !busy) {
+            tryClipboardAutoConnect(true);
+          }
+        };
+        window.addEventListener('focus', returnHandler);
+        document.addEventListener('visibilitychange', returnHandler);
+        drawSheet();
+      });
+
+      mask.querySelector('[data-clip-connect]')?.addEventListener('click', () => {
+        if (!busy) tryClipboardAutoConnect(false);
+      });
+
+      mask.querySelector('[data-toggle-manual]')?.addEventListener('click', () => {
+        manualOpen = true;
+        drawSheet();
+        setTimeout(() => mask.querySelector('.zg-key-inp')?.focus(), 40);
+      });
+
+      const okBtn = mask.querySelector('[data-ok]');
+      const inp = mask.querySelector('.zg-key-inp');
+      if (okBtn && inp) {
+        okBtn.onclick = () => verifyTokenAndClose(inp.value);
+        inp.addEventListener('keydown', e => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            verifyTokenAndClose(inp.value);
+          }
+        });
+      }
+    };
+
+    drawSheet();
   });
 }
 
