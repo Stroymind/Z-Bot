@@ -6,6 +6,7 @@ RUN python assemble.py && node --check web/app.js && node --check web/share-inbo
 FROM python:3.12-slim
 WORKDIR /app
 COPY --from=builder /app/server.py /app/server.py
+COPY --from=builder /app/reader_ui.py /app/reader_ui.py
 COPY --from=builder /app/attachment_inbox.py /app/attachment_inbox.py
 COPY --from=builder /app/zone_oauth.py /app/zone_oauth.py
 COPY --from=builder /app/web /app/web

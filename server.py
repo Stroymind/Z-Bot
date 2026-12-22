@@ -1,6 +1,7 @@
 import os,json,re,urllib.parse,urllib.request,urllib.error,threading,mimetypes
 import attachment_inbox as ai
 import zone_oauth as auth
+import reader_ui as ui
 from pathlib import Path
 from http.server import ThreadingHTTPServer,BaseHTTPRequestHandler
 from functools import lru_cache
@@ -77,15 +78,20 @@ def public_book(bid,fmt):
     raise ValueError('Requested format unavailable')
 TOOLS=[{'name':'search_books','description':'Find public-domain reading copies or edition metadata. Never label catalog entries as readable.','inputSchema':{'type':'object','properties':{'query':{'type':'string'},'language':{'type':'string'},'format':{'type':'string','enum':['epub','pdf','txt']},'year_from':{'type':'integer'},'year_to':{'type':'integer'},'source':{'type':'string','enum':['all','gutenberg','openlibrary']}},'required':['query']}}]
 TOOLS.extend(ai.TOOLS)
+TOOLS.append(ui.TOOL)
 def rpc(m,base='',device=None):
     i=m.get('id');method=m.get('method');p=m.get('params') or {}
     if 'id' not in m:return None
     try:
         if method=='initialize':
             v=p.get('protocolVersion','2025-03-26')
-            result={'protocolVersion':v if v in ('2025-03-26','2025-06-18','2025-11-25') else '2025-03-26','capabilities':{'tools':{}},'serverInfo':{'name':'zone-books','version':'2.0.0'}}
+            result={'protocolVersion':v if v in ('2025-03-26','2025-06-18','2025-11-25') else '2025-03-26','capabilities':{'tools':{},'resources':{}},'serverInfo':{'name':'zone-books','version':'2.0.0'}}
         elif method=='ping':result={}
         elif method=='tools/list':result={'tools':TOOLS}
+        elif method=='resources/list':result={'resources':[ui.RESOURCE]}
+        elif method=='resources/templates/list':result={'resourceTemplates':[]}
+        elif method=='resources/read' and p.get('uri')==ui.URI:result=ui.resource()
+        elif method=='tools/call' and p.get('name')=='open_reader':result={'content':[{'type':'text','text':'Zone Reader'}],'isError':False}
         elif method=='tools/call' and p.get('name')=='search_books':
             a=p.get('arguments',{});data=search(a['query'],a.get('language',''),a.get('format',''),a.get('year_from'),a.get('year_to'),a.get('source','all'))
             for b in data['books']:
@@ -100,8 +106,11 @@ def rpc(m,base='',device=None):
         return {'jsonrpc':'2.0','id':i,'result':result}
     except (ValueError,KeyError,TypeError,AttributeError) as e:return {'jsonrpc':'2.0','id':i,'error':{'code':-32602,'message':str(e)}}
 class Handler(BaseHTTPRequestHandler):
-    def send_data(self,status,data,mime='application/json; charset=utf-8'):
-        self.send_response(status);self.send_header('Content-Type',mime);self.send_header('Content-Length',str(len(data)));self.send_header('X-Content-Type-Options','nosniff');self.send_header('Referrer-Policy','no-referrer');self.send_header('Cache-Control','no-store');self.send_header('X-Frame-Options','SAMEORIGIN');self.end_headers();self.wfile.write(data)
+    def send_data(self,status,data,mime='application/json; charset=utf-8',reader_embed=False):
+        self.send_response(status);self.send_header('Content-Type',mime);self.send_header('Content-Length',str(len(data)));self.send_header('X-Content-Type-Options','nosniff');self.send_header('Referrer-Policy','no-referrer');self.send_header('Cache-Control','no-store')
+        if reader_embed:self.send_header('Content-Security-Policy',ui.ANCESTORS)
+        else:self.send_header('X-Frame-Options','SAMEORIGIN')
+        self.end_headers();self.wfile.write(data)
     def j(self,status,obj):self.send_data(status,json.dumps(obj,ensure_ascii=False).encode())
     def log_message(self,fmt,*args): pass
     def read_key(self):
@@ -143,7 +152,7 @@ class Handler(BaseHTTPRequestHandler):
             path=(WEB/rel).resolve()
             if not path.is_relative_to(WEB.resolve()) or not path.is_file():return self.j(404,{'error':'Not found'})
             mime=mimetypes.guess_type(path)[0] or 'application/octet-stream'
-            return self.send_data(200,path.read_bytes(),mime)
+            return self.send_data(200,path.read_bytes(),mime,reader_embed=(u.path in ('/zone/','/zone/index.html') and arg('embed')=='1' and arg('reader')=='1'))
         except (ValueError,TypeError):return self.j(400,{'error':'Invalid request or unavailable format'})
         except (urllib.error.URLError,TimeoutError):return self.j(502,{'error':'Upstream unavailable'})
     def do_POST(self):
