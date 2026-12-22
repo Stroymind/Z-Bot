@@ -1,0 +1,11 @@
+import { importNative } from '../web/zone-attachment-relay.mjs';
+import assert from 'node:assert/strict';
+let opened='',rendered=0;
+const api={importBlob:async()=>({status:'added',id:'book1'}),db:{get:async()=>({id:'book1'})},renderLibrary:async()=>{rendered++},openBook:async id=>{opened=id}};
+const blob=new Blob(['fixture']);
+assert.equal(await importNative(api,'test.txt',blob),'book1');
+assert.equal(opened,'book1');assert.equal(rendered,1);
+await assert.rejects(importNative({...api,importBlob:async()=>({status:'fail',id:'book1'})},'test.txt',blob));
+await assert.rejects(importNative({...api,db:{get:async()=>null}},'test.txt',blob));
+await assert.rejects(importNative(api,'bad.exe',blob));
+console.log('Native import verification passed');

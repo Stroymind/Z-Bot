@@ -7,10 +7,10 @@ PATCH="""    ['import_file', async (params = {}) => {
       if (typeof hooks.importBlob !== 'function') throw new Error('Import unavailable');
       const file = params.filename.replace(/[\\\\/:*?"<>|]/g, '_').slice(-180);
       const book = await hooks.importBlob(new Blob([params.bytes]), file, {quiet:true});
-      if (!book) throw new Error('Import failed');
+      if (!book || !['added','dup'].includes(book.status) || !book.id) throw new Error(book?.reason || 'Import failed');
       await hooks.renderLibrary?.();
       await hooks.openBook?.(book.id);
-      return {ok:true, book:{id:book.id,title:book.title,type:book.type}};
+      return {ok:true, book:{id:book.id,title:book.title}};
     }],
 """
 SCHEMA="""  { name: 'import_file', description: 'Import a user-selected or public-domain EPUB, PDF, TXT or Markdown from the authorized same-origin parent.', inputSchema: {type:'object',properties:{filename:{type:'string'},bytes:{}},required:['filename','bytes']} },
@@ -33,6 +33,10 @@ def main():
         dest=ROOT/'web'/'zone'
         if dest.exists(): shutil.rmtree(dest)
         shutil.copytree(repo/'www',dest)
+        shutil.copyfile(ROOT/'web'/'zone-attachment-relay.mjs',dest/'zone-attachment-relay.mjs')
+        app=dest/'app.js'
+        with app.open('a',encoding='utf-8') as out:
+            out.write("\nimport { start as startZoneAttachmentRelay } from './zone-attachment-relay.mjs';\nif (new URLSearchParams(location.search).get('reader') === '1') { document.documentElement.classList.add('legacy-reader-home'); showPane('shelf',{instant:true}); renderLibrary(); }\nstartZoneAttachmentRelay({importBlob,db,renderLibrary,openBook,pdfjsLib,toast});\n")
         (ROOT/'upstream-commit.txt').write_text(sha+'\n')
         print('Installed Zone Reader:',sha,flush=True)
 if __name__=='__main__': main()

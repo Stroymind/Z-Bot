@@ -2,7 +2,7 @@ FROM python:3.12-slim AS builder
 RUN apt-get update && apt-get install -y --no-install-recommends git nodejs ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY . .
-RUN python assemble.py && node --check web/app.js && node --check web/share-inbox.js && node --check web/share-sw.js && node --check web/oauth-consent.js && python -m json.tool web/manifest.webmanifest >/dev/null && python -m unittest discover -s tests -v
+RUN python assemble.py && node --check web/app.js && node --check web/share-inbox.js && node --check web/share-sw.js && node --check web/oauth-consent.js && python -m json.tool web/manifest.webmanifest >/dev/null && node --check web/zone-attachment-relay.mjs && node tests/native-import.mjs && python -m unittest discover -s tests -v
 FROM python:3.12-slim
 WORKDIR /app
 COPY --from=builder /app/server.py /app/server.py

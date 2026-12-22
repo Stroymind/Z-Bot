@@ -111,6 +111,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         u=urllib.parse.urlsplit(self.path);p=urllib.parse.parse_qs(u.query);arg=lambda k,d='':p.get(k,[d])[0]
         try:
+            if u.path in ('/','/index.html'):
+                params={'reader':'1'}
+                for name in ('shared','share_error','book','format'):
+                    if name in p:params[name]=arg(name)
+                self.send_response(302);self.send_header('Location','/zone/?'+urllib.parse.urlencode(params));self.send_header('Cache-Control','no-store');self.send_header('Content-Length','0');self.end_headers();return
             if u.path in ('/.well-known/oauth-protected-resource','/.well-known/oauth-protected-resource/mcp'):return self.j(200,auth.protected())
             if u.path=='/.well-known/oauth-authorization-server':return self.j(200,auth.metadata())
             if u.path=='/oauth/authorize':
