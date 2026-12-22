@@ -39,10 +39,9 @@ async function relay(path,method='GET',body){
  if(body){options.headers['Content-Type']='application/json';options.body=JSON.stringify(body);}
  const r=await fetch('/api/inbox/'+path,options);if(!r.ok)throw new Error('接收服务未就绪，请重新打开页面');return r;
 }
-async function registerDevice(){await relay('register','POST');text($('pairStatus'),'设备已连接；文件仅在中转服务保留一小时。');$('copyPair').hidden=false;$('unpair').hidden=false;}
+async function registerDevice(){await relay('register','POST');text($('pairStatus'),'附件接收已就绪；请在 ChatGPT 插件中授权一次。');$('unpair').hidden=false;}
 $('pair').onclick=async()=>{try{if(!deviceKey){deviceKey=toHex(crypto.getRandomValues(new Uint8Array(32)));localStorage.setItem(PAIRKEY,deviceKey)}await registerDevice();await pollRelay()}catch(e){text($('pairStatus'),e.message)}};
-$('copyPair').onclick=async()=>{try{const code=await sendCode();await navigator.clipboard.writeText(code);text($('pairStatus'),'已复制发送码。把它交给 ChatGPT，仅用于发送附件；不要公开分享。')}catch(e){text($('pairStatus'),'复制失败，请重试')}};
-$('unpair').onclick=async()=>{try{await relay('revoke','POST')}catch(e){text($('pairStatus'),'未能撤销云端码，请稍后再试');return}localStorage.removeItem(PAIRKEY);deviceKey=null;$('copyPair').hidden=true;$('unpair').hidden=true;text($('pairStatus'),'已解除绑定。')};
+$('unpair').onclick=async()=>{try{await relay('revoke','POST')}catch(e){text($('pairStatus'),'未能撤销云端码，请稍后再试');return}localStorage.removeItem(PAIRKEY);deviceKey=null;$('unpair').hidden=true;text($('pairStatus'),'已解除绑定。')};
 const receiptKey='zonebooks-import-receipts-v1';
 function receipts(){try{return JSON.parse(localStorage.getItem(receiptKey)||'{}')}catch(e){return {}}}
 function remember(id,status){const r=receipts();r[id]=status;const keys=Object.keys(r);for(const k of keys.slice(0,Math.max(0,keys.length-100)))delete r[k];localStorage.setItem(receiptKey,JSON.stringify(r))}
@@ -74,5 +73,5 @@ async function pollRelay(){
  }catch(e){text($('pairStatus'),'连接暂不可用，页面打开时会自动重试。')}
  finally{syncing=false;}
 }
-if(deviceKey){$('copyPair').hidden=false;$('unpair').hidden=false;pollRelay();}
+if(deviceKey){$('unpair').hidden=false;pollRelay();}
 setInterval(pollRelay,15000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)pollRelay()});

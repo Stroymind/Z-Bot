@@ -1,5 +1,6 @@
 import os,json,re,urllib.parse,urllib.request,urllib.error,threading,mimetypes
 import attachment_inbox as ai
+import zone_oauth as auth
 from pathlib import Path
 from http.server import ThreadingHTTPServer,BaseHTTPRequestHandler
 from functools import lru_cache
@@ -76,7 +77,7 @@ def public_book(bid,fmt):
     raise ValueError('Requested format unavailable')
 TOOLS=[{'name':'search_books','description':'Find public-domain reading copies or edition metadata. Never label catalog entries as readable.','inputSchema':{'type':'object','properties':{'query':{'type':'string'},'language':{'type':'string'},'format':{'type':'string','enum':['epub','pdf','txt']},'year_from':{'type':'integer'},'year_to':{'type':'integer'},'source':{'type':'string','enum':['all','gutenberg','openlibrary']}},'required':['query']}}]
 TOOLS.extend(ai.TOOLS)
-def rpc(m,base=''):
+def rpc(m,base='',device=None):
     i=m.get('id');method=m.get('method');p=m.get('params') or {}
     if 'id' not in m:return None
     try:
@@ -91,7 +92,10 @@ def rpc(m,base=''):
                 if b.get('reader_url','').startswith('/') and base:b['reader_url']=base+b['reader_url']
             result={'content':[{'type':'text','text':json.dumps(data,ensure_ascii=False)}],'isError':False}
         elif method=='tools/call' and p.get('name') in ('import_book','get_import_status'):
-            data=ai.call(p['name'],p.get('arguments',{}));result={'content':[{'type':'text','text':json.dumps(data,ensure_ascii=False)}],'isError':False}
+            if not device:
+                result={'content':[{'type':'text','text':'Connect Zone Books once to send files.'}],'isError':True,'_meta':{'mcp/www_authenticate':['Bearer resource_metadata="'+auth.BASE+'/.well-known/oauth-protected-resource/mcp", error="invalid_token", error_description="Authorize Zone Books"']}}
+                return {'jsonrpc':'2.0','id':i,'result':result}
+            data=ai.call(p['name'],p.get('arguments',{}),device);result={'content':[{'type':'text','text':json.dumps(data,ensure_ascii=False)}],'isError':False}
         else:return {'jsonrpc':'2.0','id':i,'error':{'code':-32601,'message':'Method not found'}}
         return {'jsonrpc':'2.0','id':i,'result':result}
     except (ValueError,KeyError,TypeError,AttributeError) as e:return {'jsonrpc':'2.0','id':i,'error':{'code':-32602,'message':str(e)}}
@@ -107,13 +111,18 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         u=urllib.parse.urlsplit(self.path);p=urllib.parse.parse_qs(u.query);arg=lambda k,d='':p.get(k,[d])[0]
         try:
+            if u.path in ('/.well-known/oauth-protected-resource','/.well-known/oauth-protected-resource/mcp'):return self.j(200,auth.protected())
+            if u.path=='/.well-known/oauth-authorization-server':return self.j(200,auth.metadata())
+            if u.path=='/oauth/authorize':
+                request=auth.start({k:v[0] for k,v in p.items()})
+                return self.send_data(200,auth.page(request).encode(),'text/html; charset=utf-8')
             if u.path=='/api/inbox/queue':return self.j(200,ai.queue(self.read_key()))
             if u.path=='/api/inbox/file':
                 data,mime=ai.content(self.read_key(),arg('id'))
                 return self.send_data(200,data,mime)
             if u.path in ('/api/status','/health'):
                 installed=(WEB/'zone'/'index.html').is_file()
-                return self.j(200 if installed or u.path!='/health' else 503,{'zone_installed':installed,'mcp':'/mcp','attachment_import':True})
+                return self.j(200 if installed or u.path!='/health' else 503,{'zone_installed':installed,'mcp':'/mcp','attachment_import':True,'oauth_pairing':True})
             if u.path in ('/api/search','/api/book'):
                 if not SLOTS.acquire(blocking=False):return self.j(429,{'error':'服务繁忙，请稍后重试'})
                 try:
@@ -133,6 +142,20 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError,TypeError):return self.j(400,{'error':'Invalid request or unavailable format'})
         except (urllib.error.URLError,TimeoutError):return self.j(502,{'error':'Upstream unavailable'})
     def do_POST(self):
+        if self.path in ('/oauth/register','/oauth/token','/oauth/consent'):
+            try:
+                length=int(self.headers.get('Content-Length','0'))
+                if not 0<length<=16384:raise ValueError('Invalid request')
+                raw=self.rfile.read(length)
+                if self.path=='/oauth/token':
+                    if not self.headers.get('Content-Type','').startswith('application/x-www-form-urlencoded'):raise ValueError('Invalid content type')
+                    return self.j(200,auth.token(dict(urllib.parse.parse_qsl(raw.decode(),max_num_fields=20))))
+                args=json.loads(raw)
+                if self.path=='/oauth/register':return self.j(201,auth.register(args))
+                if self.headers.get('Origin')!=auth.BASE:raise ValueError('Invalid consent origin')
+                if not isinstance(args.get('approve'),bool):raise ValueError('Invalid consent')
+                return self.j(200,{'redirect':auth.consent(args['request'],args.get('key',''),args['approve'])})
+            except (ValueError,TypeError,KeyError,AttributeError,UnicodeError):return self.j(400,{'error':'invalid_request'})
         if self.path in ('/api/inbox/register','/api/inbox/ack','/api/inbox/revoke'):
             try:
                 key=self.read_key()
@@ -156,7 +179,10 @@ class Handler(BaseHTTPRequestHandler):
             msg=json.loads(self.rfile.read(length))
             if not isinstance(msg,dict):raise ValueError('Invalid JSON-RPC')
             base=PUBLIC_BASE or os.getenv('RENDER_EXTERNAL_URL','')
-            result=rpc(msg,base)
+            device=None
+            try:device=auth.access(self.headers.get('Authorization',''))
+            except ValueError:pass
+            result=rpc(msg,base,device)
             if result is None:return self.send_data(202,b'')
             return self.j(200,result)
         except (ValueError,TypeError,AttributeError):return self.j(400,{'error':'Invalid JSON-RPC'})
