@@ -48,7 +48,7 @@ def main():
         manifest.write_text(json.dumps(pwa,ensure_ascii=False,indent=2))
         # Do not let the upstream cache-first worker serve an old empty shell or cache OAuth responses.
         worker=dest/'sw.js'
-        worker.write_text("""const CACHE='zone-native-assets-v5';
+        worker.write_text("""const CACHE='zone-native-assets-v6';
 self.addEventListener('install',e=>e.waitUntil(self.skipWaiting()));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k.startsWith('zbot-')||(k.startsWith('zone-native-assets-')&&k!==CACHE)).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
 self.addEventListener('fetch',e=>{
@@ -58,19 +58,6 @@ self.addEventListener('fetch',e=>{
 });
 """)
         app=dest/'app.js'
-        source=app.read_text()
-        anchor='async function openBook(id) {'
-        close='function closeBook() {'
-        if source.count(anchor)!=1 or source.count(close)!=1: raise RuntimeError('Native reader lifecycle changed')
-        source=source.replace(anchor,anchor+"""
-  // A user-initiated book open may hide browser chrome if the host supports fullscreen.
-  if (isDesktopStandaloneReader() && navigator.userActivation?.isActive && !document.fullscreenElement && document.documentElement.requestFullscreen) {
-    try { document.documentElement.requestFullscreen().then(() => { window.__zoneOwnedFullscreen = true; }).catch(() => {}); } catch {}
-  }
-""").replace(close,close+"""
-  if (window.__zoneOwnedFullscreen) { window.__zoneOwnedFullscreen = false; if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {}); }
-""")
-        app.write_text(source)
         with app.open('a',encoding='utf-8') as out:
             out.write("\nimport { start as startZoneAttachmentRelay } from './zone-attachment-relay.mjs';\nif (new URLSearchParams(location.search).get('reader') === '1') { document.documentElement.classList.add('legacy-reader-home'); showPane('shelf',{instant:true}); renderLibrary(); }\nstartZoneAttachmentRelay({importBlob,db,renderLibrary,openBook,pdfjsLib,toast});\n")
         (ROOT/'upstream-commit.txt').write_text(sha+'\n')
