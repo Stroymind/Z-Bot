@@ -1,0 +1,14 @@
+FROM python:3.12-slim AS builder
+RUN apt-get update && apt-get install -y --no-install-recommends git nodejs ca-certificates && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY . .
+RUN python assemble.py && python -m unittest discover -s tests -v
+FROM python:3.12-slim
+WORKDIR /app
+COPY --from=builder /app/server.py /app/server.py
+COPY --from=builder /app/web /app/web
+COPY --from=builder /app/upstream-commit.txt /app/upstream-commit.txt
+RUN useradd --system --uid 10001 appuser
+USER appuser
+ENV PORT=10000
+CMD ["python","server.py"]
