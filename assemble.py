@@ -34,6 +34,26 @@ def main():
         if dest.exists(): shutil.rmtree(dest)
         shutil.copytree(repo/'www',dest)
         shutil.copyfile(ROOT/'web'/'zone-attachment-relay.mjs',dest/'zone-attachment-relay.mjs')
+        # Restore the original shelf's empty-state control, using its existing layout tokens.
+        html=dest/'index.html'
+        source=html.read_text()
+        old='<button id="btn-empty-import" class="sr" type="button" tabindex="-1">导入</button>'
+        new='<button id="btn-empty-import" class="sr" type="button">导入书籍</button>'
+        if source.count(old)!=1: raise RuntimeError('Native empty-state control changed')
+        html.write_text(source.replace(old,new).replace('<div id="empty" class="empty empty-quiet hidden" aria-hidden="true">','<div id="empty" class="empty empty-quiet hidden">'))
+        with (dest/'app.css').open('a',encoding='utf-8') as css:
+            css.write("""\nhtml.legacy-reader-home #empty.empty-quiet:not(.hidden){display:flex!important;flex-direction:column;align-items:center;justify-content:center;min-height:60dvh;gap:16px;color:var(--app-muted);text-align:center;padding:24px}\nhtml.legacy-reader-home #empty.empty-quiet:not(.hidden)::before{content:'还没有书籍';font-size:18px;font-weight:500;color:var(--app-fg)}\nhtml.legacy-reader-home #btn-empty-import{position:static;width:auto;height:auto;clip:auto;overflow:visible;white-space:normal;color:var(--app-muted);background:none;border:0;padding:12px 18px;font:inherit;font-size:14px;cursor:pointer}\n""")
+        # Do not let the upstream cache-first worker serve an old empty shell or cache OAuth responses.
+        worker=dest/'sw.js'
+        worker.write_text("""const CACHE='zone-native-assets-v4';
+self.addEventListener('install',e=>e.waitUntil(self.skipWaiting()));
+self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k.startsWith('zbot-')||(k.startsWith('zone-native-assets-')&&k!==CACHE)).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
+self.addEventListener('fetch',e=>{
+ const u=new URL(e.request.url);
+ if(e.request.method!=='GET'||u.origin!==location.origin||!u.pathname.startsWith('/zone/'))return;
+ e.respondWith(fetch(e.request).then(r=>{if(r.ok){const c=r.clone();e.waitUntil(caches.open(CACHE).then(cache=>cache.put(e.request,c)));}return r;}).catch(()=>caches.open(CACHE).then(c=>c.match(e.request)).then(r=>r||Response.error())));
+});
+""")
         app=dest/'app.js'
         with app.open('a',encoding='utf-8') as out:
             out.write("\nimport { start as startZoneAttachmentRelay } from './zone-attachment-relay.mjs';\nif (new URLSearchParams(location.search).get('reader') === '1') { document.documentElement.classList.add('legacy-reader-home'); showPane('shelf',{instant:true}); renderLibrary(); }\nstartZoneAttachmentRelay({importBlob,db,renderLibrary,openBook,pdfjsLib,toast});\n")
