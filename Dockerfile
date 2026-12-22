@@ -6,6 +6,7 @@ RUN python assemble.py && node --check web/app.js && node --check web/share-inbo
 FROM python:3.12-slim
 WORKDIR /app
 COPY --from=builder /app/server.py /app/server.py
+COPY --from=builder /app/attachment_inbox.py /app/attachment_inbox.py
 COPY --from=builder /app/web /app/web
 COPY --from=builder /app/upstream-commit.txt /app/upstream-commit.txt
 RUN useradd --system --uid 10001 appuser

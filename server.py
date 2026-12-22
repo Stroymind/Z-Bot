@@ -1,4 +1,5 @@
 import os,json,re,urllib.parse,urllib.request,urllib.error,threading,mimetypes
+import attachment_inbox as ai
 from pathlib import Path
 from http.server import ThreadingHTTPServer,BaseHTTPRequestHandler
 from functools import lru_cache
@@ -74,6 +75,7 @@ def public_book(bid,fmt):
         if u.scheme=='https' and u.hostname in ('www.gutenberg.org','gutenberg.org') and not u.username and not u.password and u.port in (None,443):return v
     raise ValueError('Requested format unavailable')
 TOOLS=[{'name':'search_books','description':'Find public-domain reading copies or edition metadata. Never label catalog entries as readable.','inputSchema':{'type':'object','properties':{'query':{'type':'string'},'language':{'type':'string'},'format':{'type':'string','enum':['epub','pdf','txt']},'year_from':{'type':'integer'},'year_to':{'type':'integer'},'source':{'type':'string','enum':['all','gutenberg','openlibrary']}},'required':['query']}}]
+TOOLS.extend(ai.TOOLS)
 def rpc(m,base=''):
     i=m.get('id');method=m.get('method');p=m.get('params') or {}
     if 'id' not in m:return None
@@ -88,20 +90,30 @@ def rpc(m,base=''):
             for b in data['books']:
                 if b.get('reader_url','').startswith('/') and base:b['reader_url']=base+b['reader_url']
             result={'content':[{'type':'text','text':json.dumps(data,ensure_ascii=False)}],'isError':False}
+        elif method=='tools/call' and p.get('name') in ('import_book','get_import_status'):
+            data=ai.call(p['name'],p.get('arguments',{}));result={'content':[{'type':'text','text':json.dumps(data,ensure_ascii=False)}],'isError':False}
         else:return {'jsonrpc':'2.0','id':i,'error':{'code':-32601,'message':'Method not found'}}
         return {'jsonrpc':'2.0','id':i,'result':result}
     except (ValueError,KeyError,TypeError,AttributeError) as e:return {'jsonrpc':'2.0','id':i,'error':{'code':-32602,'message':str(e)}}
 class Handler(BaseHTTPRequestHandler):
     def send_data(self,status,data,mime='application/json; charset=utf-8'):
-        self.send_response(status);self.send_header('Content-Type',mime);self.send_header('Content-Length',str(len(data)));self.send_header('X-Content-Type-Options','nosniff');self.send_header('Referrer-Policy','no-referrer');self.send_header('X-Frame-Options','SAMEORIGIN');self.end_headers();self.wfile.write(data)
+        self.send_response(status);self.send_header('Content-Type',mime);self.send_header('Content-Length',str(len(data)));self.send_header('X-Content-Type-Options','nosniff');self.send_header('Referrer-Policy','no-referrer');self.send_header('Cache-Control','no-store');self.send_header('X-Frame-Options','SAMEORIGIN');self.end_headers();self.wfile.write(data)
     def j(self,status,obj):self.send_data(status,json.dumps(obj,ensure_ascii=False).encode())
     def log_message(self,fmt,*args): pass
+    def read_key(self):
+        auth=self.headers.get('Authorization','')
+        if not auth.startswith('Bearer '):raise ValueError('Device authentication required')
+        return auth[7:]
     def do_GET(self):
         u=urllib.parse.urlsplit(self.path);p=urllib.parse.parse_qs(u.query);arg=lambda k,d='':p.get(k,[d])[0]
         try:
+            if u.path=='/api/inbox/queue':return self.j(200,ai.queue(self.read_key()))
+            if u.path=='/api/inbox/file':
+                data,mime=ai.content(self.read_key(),arg('id'))
+                return self.send_data(200,data,mime)
             if u.path in ('/api/status','/health'):
                 installed=(WEB/'zone'/'index.html').is_file()
-                return self.j(200 if installed or u.path!='/health' else 503,{'zone_installed':installed,'mcp':'/mcp'})
+                return self.j(200 if installed or u.path!='/health' else 503,{'zone_installed':installed,'mcp':'/mcp','attachment_import':True})
             if u.path in ('/api/search','/api/book'):
                 if not SLOTS.acquire(blocking=False):return self.j(429,{'error':'服务繁忙，请稍后重试'})
                 try:
@@ -121,6 +133,19 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError,TypeError):return self.j(400,{'error':'Invalid request or unavailable format'})
         except (urllib.error.URLError,TimeoutError):return self.j(502,{'error':'Upstream unavailable'})
     def do_POST(self):
+        if self.path in ('/api/inbox/register','/api/inbox/ack','/api/inbox/revoke'):
+            try:
+                key=self.read_key()
+                length=int(self.headers.get('Content-Length','0'))
+                if not 0<=length<=4096:raise ValueError('Invalid request')
+                args=json.loads(self.rfile.read(length)) if length else {}
+                if self.path.endswith('/register'):result=ai.register(key)
+                elif self.path.endswith('/revoke'):result=ai.revoke(key)
+                else:
+                    if not isinstance(args.get('success'),bool):raise ValueError('Invalid status')
+                    result=ai.ack(key,args['id'],args['success'])
+                return self.j(200,result)
+            except (ValueError,KeyError,TypeError,AttributeError):return self.j(400,{'error':'Invalid or expired device request'})
         if self.path!='/mcp':return self.j(404,{'error':'Not found'})
         token=os.getenv('MCP_TOKEN','')
         if self.headers.get('Origin') or(token and self.headers.get('Authorization')!='Bearer '+token):return self.j(403,{'error':'Forbidden'})
