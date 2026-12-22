@@ -44,11 +44,11 @@ def main():
         html.write_text(source.replace(old,new))
         manifest=dest/'manifest.webmanifest'
         pwa=json.loads(manifest.read_text())
-        pwa.update(id='/',start_url='/zone/?reader=1',scope='/',display='standalone',share_target={'action':'/share-import','method':'POST','enctype':'multipart/form-data','params':{'files':[{'name':'book','accept':['.epub','.pdf','.txt','.md','application/epub+zip','application/pdf','text/plain','text/markdown']}]}})
+        pwa.update(id='/',start_url='/zone/?reader=1',scope='/',display='fullscreen',display_override=['fullscreen','standalone'],share_target={'action':'/share-import','method':'POST','enctype':'multipart/form-data','params':{'files':[{'name':'book','accept':['.epub','.pdf','.txt','.md','application/epub+zip','application/pdf','text/plain','text/markdown']}]}})
         manifest.write_text(json.dumps(pwa,ensure_ascii=False,indent=2))
         # Do not let the upstream cache-first worker serve an old empty shell or cache OAuth responses.
         worker=dest/'sw.js'
-        worker.write_text("""const CACHE='zone-native-assets-v6';
+        worker.write_text("""const CACHE='zone-native-assets-v7';
 self.addEventListener('install',e=>e.waitUntil(self.skipWaiting()));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k.startsWith('zbot-')||(k.startsWith('zone-native-assets-')&&k!==CACHE)).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
 self.addEventListener('fetch',e=>{
