@@ -12,3 +12,20 @@ $('search').onsubmit=async e=>{e.preventDefault();const btn=e.target.querySelect
 $('import').onclick=()=>$('file').click();$('file').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{if(f.size>32*1024*1024)throw new Error('文件超过 32 MB');await importBytes(f.name,await f.arrayBuffer())}catch(err){tab('search');text($('status'),err.message)}finally{e.target.value=''}};
 $('context').onclick=async()=>{try{await ensureReader();const d=await call('get_reading_context');await navigator.clipboard.writeText('请结合我当前的阅读上下文回答：\n'+JSON.stringify(d,null,2));text($('context'),'已复制')}catch(e){text($('context'),'复制失败')}};
 $('back').onclick=()=>tab('search');$('check').onclick=check;document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>tab(b.dataset.tab));check();const deep=new URLSearchParams(location.search);if(/^\d+$/.test(deep.get('book')||'')){const f=deep.get('format')||'epub';if(['epub','pdf','txt'].includes(f)){const b=el('button','打开这本书');b.onclick=()=>readBook({id:deep.get('book'),title:'Gutenberg-'+deep.get('book')},f,b);$('results').append(b);text($('status'),'已从书籍链接进入，点击打开。')}}
+
+if('serviceWorker' in navigator)navigator.serviceWorker.register('/share-sw.js',{scope:'/'}).catch(()=>{});
+if(deep.get('share_error'))text($('status'),'无法接收共享文件，请使用右上角导入按钮。');
+const sharedId=deep.get('shared');
+if(sharedId&&/^[0-9a-f-]{36}$/i.test(sharedId)){
+ (async()=>{
+  try{
+   const record=await inbox('readonly',store=>store.get(sharedId));
+   if(!record||record.created<Date.now()-86400000)throw new Error('共享文件已过期，请重新分享。');
+   const file=validateSharedFile(record.file);
+   text($('status'),'收到文件：'+file.name+'。确认后将加入本地书架并打开。');
+   const b=el('button','导入并阅读','primary');
+   b.onclick=async()=>{b.disabled=true;try{await importBytes(file.name,await file.arrayBuffer());await inbox('readwrite',store=>store.delete(sharedId));history.replaceState(null,'','/');b.remove();}catch(e){tab('search');text($('status'),e.message);b.disabled=false;}};
+   $('results').prepend(b);
+  }catch(e){text($('status'),e.message);}
+ })();
+}
