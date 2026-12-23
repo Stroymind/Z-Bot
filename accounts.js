@@ -908,6 +908,7 @@ async function ensureFreshChatGPT(acc) {
     upsert({ id: acc.id, status: 'expired', lastError: 'ChatGPT session expired. Sign in again.' });
     const err = new Error('ChatGPT session expired. Reconnect the account in Settings → AI accounts.');
     err.code = 'AUTH_EXPIRED';
+    err.phase = 'auth-refresh';
     throw err;
   }
   const res = await nativePostForm(CHATGPT.token, {
@@ -920,7 +921,9 @@ async function ensureFreshChatGPT(acc) {
     const msg = apiErrorText(res);
     if (res.status === 400 || res.status === 401) upsert({ id: acc.id, status: 'expired', lastError: msg });
     const err = new Error(`Could not refresh the ChatGPT session: ${msg}`);
-    err.code = 'AUTH_EXPIRED';
+    err.code = res.status === 400 || res.status === 401 ? 'AUTH_EXPIRED' : 'AUTH_REFRESH_FAILED';
+    err.status = res.status;
+    err.phase = 'auth-refresh';
     throw err;
   }
   const d = res.data;

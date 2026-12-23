@@ -20,7 +20,7 @@ import { buildEnabledSkillsPrompt, buildLocalConnectorToolsPrompt, callLocalConn
 import { buildMemoryContextForBot, closeImportMemorySheet, extractDocFileText, importMemoryText, listMemories, openImportMemorySheet } from './memory.js';
 import { cloudAuthLogin, cloudAuthLogout, cloudAuthRegister, getCloudApi, getCloudSession, isCloudSignedIn, listCompanionServers, pollSyncDelta, recordSyncDeletion, scheduleCloudSync, sendEmailCode, setCloudApi, syncNow, verifyEmailCode } from './sync.js';
 import { BookletEngine, EpubEngine, ImageEngine, PdfEngine, TxtEngine } from './engines.js';
-import { aiConfigured, complete as aiComplete, fetchLiveBalance, getAiConfig, getAiUsage, getModelPricing, nativePostJson, recordAiUsage, resetAiUsage, saveAiConfig, setAiBudget, setRechargeBalance } from './ai.js';
+import { aiConfigured, describeAiFailure, complete as aiComplete, fetchLiveBalance, getAiConfig, getAiUsage, getModelPricing, nativePostJson, recordAiUsage, resetAiUsage, saveAiConfig, setAiBudget, setRechargeBalance } from './ai.js';
 import { settings, saveSettings, applyBodyTheme, applyAppearance, appearancePref, setAppearancePref, accentPref, setAccentPref, cycleAppearance, applyCustomFontBlob, FONTS, THEMES } from './settings.js';
 import { isMostlyCjk, translateVisible } from './bilingual.js';
 import { backfillFromBooks, createNote, deleteBookBundle, listNotes, parseTags, syncBook } from './knowledge.js';
@@ -7802,14 +7802,12 @@ async function chatWithActiveBot(text, attachments = [], opts = {}) {
       selfDrive.finish('error');
     }
     setChatAvatarState(bot.id, 'subtle_concern', 2600);
-    const errMsg = String(err?.message || '');
-    const isAuthIssue = !!err?.isAuthError || /NO_KEY|AUTH_EXPIRED|ACCOUNT_REMOVED|401|403|未连接|已过期|授权失败/i.test(errMsg);
+    const diagnostic = describeAiFailure(err, botCfg?.model);
     thread.messages.push({
       role: 'assistant',
-      content: isAuthIssue
-        ? t('bot.ai.callFailed', { model: botCfg?.model || '', err: errMsg })
-        : `当前网络波动，暂时未能连上 ${botCfg?.model || '模型服务'}（已自动重试）。点下方即可立即重发。`,
-      ...(isAuthIssue ? { needKey: true } : { retryText: q }),
+      content: diagnostic.text,
+      diagnostic: { category: diagnostic.category, status: diagnostic.status, phase: diagnostic.phase },
+      ...(diagnostic.needsReconnect ? { needKey: true } : { retryText: q }),
       at: Date.now()
     });
     saveTaskThreads();

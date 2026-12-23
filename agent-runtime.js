@@ -274,7 +274,7 @@ export async function streamDirectChat({
         const raw = await res.text().catch(() => '');
         let msg = raw;
         try { const j = JSON.parse(raw); msg = j?.error?.message || j?.error || j?.message || raw; } catch {}
-        throw Object.assign(new Error(`HTTP ${res.status}: ${String(msg).slice(0, 300)}`), { isHttpApiError: true });
+        throw Object.assign(new Error(`HTTP ${res.status}: ${String(msg).slice(0, 300)}`), { isHttpApiError: true, status: res.status, phase: 'model-request' });
       }
       if (!ctype.includes('event-stream')) {
         const data = await res.json().catch(() => null);
@@ -283,7 +283,7 @@ export async function streamDirectChat({
           : (proto === 'openai-responses'
             ? extractResponsesText(data)
             : String(data?.choices?.[0]?.message?.content || ''));
-        if (!text.trim()) throw Object.assign(new Error('The model returned an empty reply.'), { isHttpApiError: true });
+        if (!text.trim()) throw Object.assign(new Error('The model returned an empty reply.'), { isHttpApiError: true, phase: 'model-response' });
         onDelta?.(text, text);
         recordAiUsage(data?.usage?.total_tokens > 0 ? data.usage : Math.ceil((JSON.stringify(messages).length + text.length) * 0.5), cfg.model || '');
         return text.trim();
@@ -365,7 +365,7 @@ export async function streamDirectChat({
         }
         parser.push(decoder.decode());
         parser.flush();
-        if (streamErr) throw Object.assign(new Error(streamErr), { isHttpApiError: true });
+        if (streamErr) throw Object.assign(new Error(streamErr), { isHttpApiError: true, phase: 'model-response' });
         if (acc.trim()) {
           if (usage?.total_tokens > 0) recordAiUsage(usage, cfg.model || '');
           else recordAiUsage(Math.ceil((JSON.stringify(messages).length + acc.length) * 0.5), cfg.model || '');
@@ -375,7 +375,7 @@ export async function streamDirectChat({
     } catch (err) {
       if (signal?.aborted) return '';
       if (err?.isHttpApiError) throw err;
-      if (err?.name === 'AbortError') throw new Error(`No reply from ${cfg.model} within ${Math.round(timeoutMs / 1000)}s.`);
+      if (err?.name === 'AbortError') throw Object.assign(new Error(`No reply from ${cfg.model} within ${Math.round(timeoutMs / 1000)}s.`), { phase: 'transport' });
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener?.('abort', onAbort);

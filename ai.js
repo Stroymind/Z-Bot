@@ -461,6 +461,34 @@ export function extractApiErrorText(data) {
   return '';
 }
 
+// Deliberately avoid recording raw provider replies, headers, tokens or user prompts.
+export function describeAiFailure(err, model = '') {
+  const msg = String(err?.message || '');
+  const code = String(err?.code || '');
+  const status = Number(err?.status || msg.match(/(?:HTTP\s+|[（(])(\d{3})/)?.[1] || 0);
+  const phaseNames = { 'auth-refresh': '刷新订阅授权', 'model-request': '模型请求', 'model-response': '解析模型响应', 'transport': '网络传输' };
+  const phase = phaseNames[err?.phase] || 'AI 调用';
+  let category = 'unknown', reason = '调用失败（原因尚未识别）', needsReconnect = false;
+  if (/subscription_sharing_usage_limit_exceeded|insufficient_quota|quota_exceeded|额度.*上限|余额不足/i.test(msg) || status === 402) {
+    category = 'quota'; reason = '订阅额度或使用上限已到达';
+  } else if (status === 401 || ['NO_KEY', 'AUTH_EXPIRED', 'ACCOUNT_REMOVED'].includes(code) || /session expired|尚未连接 AI 账号|账号授权已过期/i.test(msg)) {
+    category = 'authorization'; reason = '订阅授权失效或未连接'; needsReconnect = true;
+  } else if (status === 403) { category = 'permission'; reason = '该账号无权调用此模型或服务'; }
+  else if (status === 404) { category = 'model-unavailable'; reason = '模型或请求地址不可用'; }
+  else if (status === 429) { category = 'rate-limit'; reason = '请求频率受限'; }
+  else if (status === 400 || status === 422) { category = 'invalid-request'; reason = '服务拒绝请求参数'; }
+  else if (status >= 500 && status <= 599) { category = 'service'; reason = '模型服务端故障'; }
+  else if (/timeout|timed out|within \d+s|连接超时/i.test(msg)) { category = 'timeout'; reason = '连接或读取超时'; }
+  else if (/unknownhost|unable to resolve host|no address associated|dns/i.test(msg)) { category = 'dns'; reason = '域名解析失败'; }
+  else if (/ssl|tls|certificate|handshake/i.test(msg)) { category = 'tls'; reason = 'TLS 证书或握手失败'; }
+  else if (/empty reply|没有返回文字|unexpected model catalog/i.test(msg)) { category = 'response'; reason = '服务未返回预期的模型内容'; }
+  else if (err?.isNetworkError || isTransientNetError(err)) { category = 'network'; reason = '连接请求未成功'; }
+  else if (err?.isHttpApiError) { category = 'provider'; reason = '模型服务返回错误'; }
+  const safeModel = /^[a-z0-9._:/-]{1,120}$/i.test(String(model || '')) ? String(model) : '';
+  return { category, status: Number.isInteger(status) && status >= 100 && status <= 599 ? status : null, phase,
+    needsReconnect, text: `${safeModel ? safeModel + ' · ' : ''}${phase}：${reason}${status >= 100 && status <= 599 ? `（HTTP ${status}）` : ''}。诊断类别：${category}。` };
+}
+
 function formatHttpApiError(status, data, model) {
   const rawMsg = extractApiErrorText(data);
   if (status === 401) return `账号授权已过期（401）${rawMsg ? `：${rawMsg.slice(0, 120)}` : ''}`;
@@ -724,6 +752,8 @@ export async function complete(messages, override) {
     if (!res.ok) {
       const apiErr = new Error(formatHttpApiError(res.status, res.data, model));
       apiErr.isHttpApiError = true;
+      apiErr.status = res.status;
+      apiErr.phase = 'model-request';
       if (res.status === 401 || res.status === 403) apiErr.isAuthError = true;
       throw apiErr;
     }
@@ -739,6 +769,7 @@ export async function complete(messages, override) {
         if (sse.error) {
           const apiErr = new Error(sse.error);
           apiErr.isHttpApiError = true;
+          apiErr.phase = 'model-response';
           throw apiErr;
         }
         const u = sse.usage || {};
@@ -782,6 +813,7 @@ export async function complete(messages, override) {
   }
   const netErr = new Error(`网络波动，暂时未能连上模型服务（已自动重试 3 次）：${directErr}`);
   netErr.isNetworkError = true;
+  netErr.phase = 'transport';
   throw netErr;
 }
 
